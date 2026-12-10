@@ -38,7 +38,7 @@ class TelegramSender:
         text: str,
         *,
         parse_mode: str,
-        reply_markup: InlineKeyboardMarkup,
+        reply_markup: InlineKeyboardMarkup | None,
     ) -> SentMessage:
         """Send an HTML text message and return the sent Telegram message."""
         return self._run(

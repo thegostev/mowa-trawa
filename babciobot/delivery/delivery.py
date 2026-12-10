@@ -25,6 +25,7 @@ from babciobot.delivery.models import (
     DeliveryResult,
     GroupChatIdStore,
     GroupMigrated,
+    PlainResult,
     PostedMaterialStore,
     Sender,
 )
@@ -119,6 +120,23 @@ class Delivery:
         """
         return self._deliver("spoiler", material_id, text=render_spoiler(text, hidden))
 
+    def post_plain_text(self, text: str) -> PlainResult:
+        """Post a mode report to the group: escaped text, no Discuss button, no store write."""
+        escaped = html.escape(text, quote=False)
+        result = PlainResult(
+            chat_id=self._group_chat_id,
+            message_id=None,
+            text=escaped,
+            parse_mode=PARSE_MODE,
+            dry_run=self._dry_run,
+        )
+        if self._dry_run:
+            LOG.info(
+                "dry-run: would post report to chat %s: %s", self._group_chat_id, escaped
+            )
+            return result
+        return replace(result, message_id=self._send_plain(escaped))
+
     def _discuss_url(self, material_id: int) -> str:
         """Return the deep link that opens coaching talk for one material."""
         return f"https://t.me/{self._bot_username}?start={_START_PREFIX}{material_id}"
@@ -168,7 +186,7 @@ class Delivery:
         )
 
     def _send(self, result: DeliveryResult) -> int:
-        """Send one prepared message and return its Telegram message id."""
+        """Send one prepared material message and return its Telegram message id."""
         markup = InlineKeyboardMarkup(
             [[InlineKeyboardButton(DISCUSS_TEXT, url=result.button_url)]]
         )
@@ -206,6 +224,31 @@ class Delivery:
             raise DeliveryError(
                 f"failed to post {result.kind} for material_id={result.material_id} to group "
                 f"{self._group_chat_id}: {type(exc).__name__}: {exc}"
+            ) from exc
+        return sent.message_id
+
+    def _send_plain(self, text: str) -> int:
+        """Send one report message with no keyboard and return its Telegram message id."""
+        try:
+            sent = self._sender.send_message(
+                self._group_chat_id, text, parse_mode=PARSE_MODE, reply_markup=None
+            )
+        except GroupMigrated as exc:
+            handle_group_migration(
+                exc,
+                group_chat_id=self._group_chat_id,
+                runtime_config=self._runtime_config,
+            )
+        except Exception as exc:  # noqa: BLE001 - translate the transport into our failure
+            LOG.error(
+                "report delivery failed: chat=%s: %s: %s",
+                self._group_chat_id,
+                type(exc).__name__,
+                exc,
+            )
+            raise DeliveryError(
+                f"failed to post report to group {self._group_chat_id}: "
+                f"{type(exc).__name__}: {exc}"
             ) from exc
         return sent.message_id
 

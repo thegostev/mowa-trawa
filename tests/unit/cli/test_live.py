@@ -1,0 +1,85 @@
+"""Tests for the live wiring a real mode run uses: SQLite store + Telegram poster."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from babciobot.cli.live import DeliveryPoster, RepositoryMaterialStore
+from babciobot.cli.run_mode import run
+from babciobot.db.schema import connect, init_db
+from babciobot.materials import MaterialsRepository, MaterialStatus
+from babciobot.modes.base import MaterialDraft, ReportDraft
+
+
+def _store(tmp_path: Any) -> tuple[RepositoryMaterialStore, MaterialsRepository]:
+    """Return a live store backed by a fresh temp database and its repository."""
+    db_path = tmp_path / "data" / "live.db"
+    init_db(db_path)
+    repository = MaterialsRepository(connect(db_path))
+    return RepositoryMaterialStore(repository), repository
+
+
+def test_save_writes_a_created_material(tmp_path: Any) -> None:
+    store, repository = _store(tmp_path)
+
+    material_id = store.save(
+        MaterialDraft(mode="template", text="Cześć", answer_key="Hello")
+    )
+
+    stored = repository.get(material_id)
+    assert stored is not None
+    assert stored.mode == "template"
+    assert stored.status is MaterialStatus.CREATED
+    assert json.loads(stored.content_json) == {"text": "Cześć"}
+    assert stored.answer_key_json is not None
+    assert json.loads(stored.answer_key_json) == {"text": "Hello"}
+
+
+def test_mark_posted_does_not_overwrite_the_real_message_id(tmp_path: Any) -> None:
+    store, repository = _store(tmp_path)
+    material_id = store.save(MaterialDraft(mode="template", text="x"))
+    assert repository.mark_posted(material_id, group_message_id=42, now_iso="2026-01-02T03:04:05+00:00")
+
+    store.mark_posted(material_id)  # the runner's second call is a no-op
+
+    stored = repository.get(material_id)
+    assert stored is not None
+    assert stored.status is MaterialStatus.POSTED
+    assert stored.group_message_id == 42
+
+
+class FakeDelivery:
+    """Records what the poster adapter asks delivery to send."""
+
+    def __init__(self) -> None:
+        self.text: list[tuple[int, str]] = []
+        self.reports: list[str] = []
+
+    def post_text(self, material_id: int, text: str) -> None:
+        """Record a material post."""
+        self.text.append((material_id, text))
+
+    def post_plain_text(self, text: str) -> None:
+        """Record a plain report post."""
+        self.reports.append(text)
+
+
+def test_delivery_poster_maps_material_report_and_error() -> None:
+    delivery = FakeDelivery()
+    poster = DeliveryPoster(delivery)  # type: ignore[arg-type]
+
+    poster.post(MaterialDraft(mode="template", text="materiał"), 7)
+    poster.post_report(ReportDraft(text="heartbeat"))
+    poster.post_error("boom")
+
+    assert delivery.text == [(7, "materiał")]
+    assert delivery.reports[0] == "heartbeat"
+    assert delivery.reports[1].startswith("⚠️")
+
+
+def test_dry_run_never_resolves_the_bot_token(tmp_config: Any, capsys: Any) -> None:
+    exit_code = run("template", tmp_config, dry_run=True)
+
+    assert exit_code == 0
+    assert "dry-run: mode=template would post:" in capsys.readouterr().out

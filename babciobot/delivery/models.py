@@ -43,9 +43,9 @@ class Sender(Protocol):
         text: str,
         *,
         parse_mode: str,
-        reply_markup: InlineKeyboardMarkup,
+        reply_markup: InlineKeyboardMarkup | None,
     ) -> SentMessage:
-        """Send an HTML text message and return the sent message."""
+        """Send an HTML text message (optionally with a keyboard) and return it."""
 
     def send_photo(
         self,
@@ -94,4 +94,15 @@ class DeliveryResult:
     parse_mode: str
     button_url: str
     photo: Path | bytes | None = None
+    dry_run: bool = False
+
+
+@dataclass(frozen=True)
+class PlainResult:
+    """A mode report posted without a Discuss button (heartbeat and failure notices)."""
+
+    chat_id: int
+    message_id: int | None
+    text: str
+    parse_mode: str
     dry_run: bool = False

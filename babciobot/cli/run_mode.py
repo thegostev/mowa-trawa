@@ -20,6 +20,7 @@ from collections.abc import Sequence
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
+from babciobot.cli.live import build_live
 from babciobot.config import Config, ConfigError, load_config
 from babciobot.db.schema import init_db
 from babciobot.modes import get_mode
@@ -128,16 +129,18 @@ def run(
         mode_name: Registered mode to run, e.g. ``"template"``.
         config: Loaded config; ``[modes.<name>]`` decides whether the run happens.
         dry_run: Build and print the material, but store and send nothing.
-        store: where the draft is persisted; defaults to the in-process placeholder.
-        poster: Delivery seam; defaults to the print placeholder (never Telegram).
+        store: where the draft is persisted; defaults to the SQLite repository for a real
+            run and to the in-process placeholder for a dry run.
+        poster: Delivery seam; defaults to the real Telegram delivery for a real run and
+            to the print placeholder for a dry run.
         clock: Injectable clock; defaults to the system clock.
 
     Returns:
         0 on success or when the mode is disabled, 1 on any failure.
     """
+    active_clock: Clock = clock if clock is not None else SystemClock()
     active_store: MaterialStore = store if store is not None else VolatileMaterialStore()
     active_poster: Poster = poster if poster is not None else PrintPoster()
-    active_clock: Clock = clock if clock is not None else SystemClock()
 
     try:
         mode = get_mode(mode_name)
@@ -148,6 +151,12 @@ def run(
 
         # Before any mode reads or writes the shared SQLite file (AGENTS.md trap).
         init_db(config.storage.db_path)
+
+        # A real run posts and stores for real; --dry-run never resolves the bot token.
+        if not dry_run and poster is None:
+            live_store, active_poster = build_live(config)
+            if store is None:
+                active_store = live_store
 
         ctx = ModeContext(config=config, clock=active_clock, repo_root=config.repo_root)
         result = mode.build(ctx)
