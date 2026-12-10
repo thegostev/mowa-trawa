@@ -3,7 +3,7 @@
 The `llm_calls` table is intentionally narrow and pedagogy-agnostic. It records every LLM
 call attempt made by `babciobot/llm/logging.py`.
 
-**T-06 (FYR-182) folded this table into the bot's core schema** (`learners`, `sessions`,
+**T-06 (FYR-182) folded this table into the bot's core schema** (`learners`, `materials`,
 `messages`, `llm_calls`, `config`). The canonical DDL now lives in
 `babciobot/db/schema.py` as `CREATE_LLM_CALLS_SQL`; `babciobot/llm/logging.py` imports
 that constant rather than keeping its own copy, so the two definitions cannot drift. The

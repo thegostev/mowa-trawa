@@ -21,7 +21,7 @@ from pathlib import Path
 # Run as `python scripts/run_bot.py` without installing: put repo root on sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from babciobot.bot.app import log_startup_state, run
+from babciobot.bot.app import init_database, log_startup_state, run
 from babciobot.bot.logging_setup import configure_logging
 from babciobot.bot.status import collect_status
 from babciobot.config import ConfigError, get_bot_token, load_config
@@ -48,6 +48,7 @@ def main() -> int:
         if args.check:
             config = load_config(args.config)
             configure_logging(config, console=not args.quiet)
+            init_database(config)
             log_startup_state(config)
             get_bot_token(config)  # raises with instructions if the token is missing
             print(collect_status(config, started_at=datetime.now(tz=UTC)).as_text())

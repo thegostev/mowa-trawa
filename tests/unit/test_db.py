@@ -16,7 +16,7 @@ from babciobot.db import SCHEMA_VERSION, TABLES, SchemaError, connect, init_db, 
 from babciobot.db.schema import CREATE_LLM_CALLS_SQL, utc_now_iso
 from babciobot.llm.logging import LlmCallsLog
 
-CORE_TABLES = {"learners", "sessions", "messages", "llm_calls", "config"}
+CORE_TABLES = {"learners", "materials", "talks", "messages", "llm_calls", "config"}
 PEDAGOGY_TABLES = {"cards", "card_reviews", "decks", "reviews", "leitner_boxes"}
 
 
@@ -32,6 +32,14 @@ def _new_learner(conn: sqlite3.Connection, slug: str = "ania") -> int:
     cur = conn.execute(
         "INSERT INTO learners (slug, display_name, created_at, updated_at) VALUES (?, ?, ?, ?)",
         (slug, slug.title(), now, now),
+    )
+    return int(cur.lastrowid)
+
+
+def _new_material(conn: sqlite3.Connection, mode: str = "flashcards") -> int:
+    cur = conn.execute(
+        "INSERT INTO materials (mode, content_json, created_at) VALUES (?, '{}', ?)",
+        (mode, utc_now_iso()),
     )
     return int(cur.lastrowid)
 
@@ -112,13 +120,35 @@ def test_refuses_older_schema_version(tmp_path):
         init_db(db)
 
 
-def test_sessions_separates_opening_from_delivery(tmp_path):
-    """FYR-190's column: "we opened it" and "the learner saw it" are different facts."""
+def test_materials_store_the_delivery_facts(tmp_path):
+    """One delivered item: what it is, what the answer should be, where it landed, when."""
     db = tmp_path / "bot.db"
     init_db(db)
     with connect(db) as conn:
-        columns = {row["name"] for row in conn.execute("PRAGMA table_info(sessions);")}
-    assert {"opened_at", "delivered_at"} <= columns
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(materials);")}
+    assert {
+        "mode",
+        "content_json",
+        "answer_key_json",
+        "group_message_id",
+        "status",
+        "created_at",
+        "posted_at",
+    } <= columns
+
+
+def test_talks_link_one_learner_to_one_material(tmp_path):
+    db = tmp_path / "bot.db"
+    init_db(db)
+    with connect(db) as conn:
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(talks);")}
+    assert {
+        "learner_id",
+        "material_id",
+        "started_at",
+        "last_active_at",
+        "closed_at",
+    } <= columns
 
 
 def test_refuses_newer_schema_version(tmp_path):
@@ -141,56 +171,84 @@ def test_connect_enables_foreign_keys(tmp_path):
         assert conn.execute("PRAGMA foreign_keys;").fetchone()[0] == 1
 
 
-def test_session_requires_existing_learner(tmp_path):
-    db = tmp_path / "bot.db"
-    init_db(db)
-    now = utc_now_iso()
-    with connect(db) as conn, pytest.raises(sqlite3.IntegrityError):
-        conn.execute(
-            "INSERT INTO sessions (learner_id, scheduled_for, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?)",
-            (999, now, now, now),
-        )
-
-
-def test_deleting_learner_cascades_to_sessions(tmp_path):
+def test_talk_requires_existing_learner_and_material(tmp_path):
     db = tmp_path / "bot.db"
     init_db(db)
     now = utc_now_iso()
     with connect(db) as conn:
         learner_id = _new_learner(conn)
+        material_id = _new_material(conn)
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO talks (learner_id, material_id, started_at, last_active_at) "
+                "VALUES (?, ?, ?, ?)",
+                (999, material_id, now, now),
+            )
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO talks (learner_id, material_id, started_at, last_active_at) "
+                "VALUES (?, ?, ?, ?)",
+                (learner_id, 999, now, now),
+            )
+
+
+def test_deleting_learner_cascades_to_talks(tmp_path):
+    db = tmp_path / "bot.db"
+    init_db(db)
+    now = utc_now_iso()
+    with connect(db) as conn:
+        learner_id = _new_learner(conn)
+        material_id = _new_material(conn)
         conn.execute(
-            "INSERT INTO sessions (learner_id, scheduled_for, created_at, updated_at) "
+            "INSERT INTO talks (learner_id, material_id, started_at, last_active_at) "
             "VALUES (?, ?, ?, ?)",
-            (learner_id, now, now, now),
+            (learner_id, material_id, now, now),
         )
         conn.execute("DELETE FROM learners WHERE id = ?", (learner_id,))
         conn.commit()
-        assert conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM talks").fetchone()[0] == 0
 
 
-def test_message_session_link_is_set_null_on_delete(tmp_path):
-    """The event log outlives the session it belonged to — history is not deleted."""
+def test_deleting_material_cascades_to_talks(tmp_path):
     db = tmp_path / "bot.db"
     init_db(db)
     now = utc_now_iso()
     with connect(db) as conn:
         learner_id = _new_learner(conn)
-        cur = conn.execute(
-            "INSERT INTO sessions (learner_id, scheduled_for, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?)",
-            (learner_id, now, now, now),
-        )
-        session_id = int(cur.lastrowid)
+        material_id = _new_material(conn)
         conn.execute(
-            "INSERT INTO messages (created_at, learner_id, session_id, chat_id, direction, text) "
-            "VALUES (?, ?, ?, ?, 'in', 'czesc')",
-            (now, learner_id, session_id, 4242),
+            "INSERT INTO talks (learner_id, material_id, started_at, last_active_at) "
+            "VALUES (?, ?, ?, ?)",
+            (learner_id, material_id, now, now),
         )
-        conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+        conn.execute("DELETE FROM materials WHERE id = ?", (material_id,))
         conn.commit()
-        row = conn.execute("SELECT session_id, text FROM messages").fetchone()
-    assert row["session_id"] is None
+        assert conn.execute("SELECT COUNT(*) FROM talks").fetchone()[0] == 0
+
+
+def test_message_talk_link_is_set_null_on_delete(tmp_path):
+    """The event log outlives the talk it belonged to — history is not deleted."""
+    db = tmp_path / "bot.db"
+    init_db(db)
+    now = utc_now_iso()
+    with connect(db) as conn:
+        learner_id = _new_learner(conn)
+        material_id = _new_material(conn)
+        cur = conn.execute(
+            "INSERT INTO talks (learner_id, material_id, started_at, last_active_at) "
+            "VALUES (?, ?, ?, ?)",
+            (learner_id, material_id, now, now),
+        )
+        talk_id = int(cur.lastrowid)
+        conn.execute(
+            "INSERT INTO messages (created_at, learner_id, talk_id, chat_id, direction, text) "
+            "VALUES (?, ?, ?, ?, 'in', 'czesc')",
+            (now, learner_id, talk_id, 4242),
+        )
+        conn.execute("DELETE FROM talks WHERE id = ?", (talk_id,))
+        conn.commit()
+        row = conn.execute("SELECT talk_id, text FROM messages").fetchone()
+    assert row["talk_id"] is None
     assert row["text"] == "czesc"
 
 
@@ -218,60 +276,67 @@ def test_chat_ids_may_be_unknown(tmp_path):
     assert [row["dm_chat_id"] for row in rows] == [None, None]
 
 
-def test_one_session_per_learner_per_anchor(tmp_path):
-    """Restart catch-up re-inserts the day's session; the UNIQUE key makes that safe."""
+def test_material_status_is_constrained(tmp_path):
     db = tmp_path / "bot.db"
     init_db(db)
-    now = utc_now_iso()
-    with connect(db) as conn:
-        learner_id = _new_learner(conn)
+    with connect(db) as conn, pytest.raises(sqlite3.IntegrityError):
         conn.execute(
-            "INSERT INTO sessions (learner_id, scheduled_for, created_at, updated_at) "
+            "INSERT INTO materials (mode, content_json, status, created_at) "
+            "VALUES ('flashcards', '{}', 'graduated', ?)",
+            (utc_now_iso(),),
+        )
+
+
+def test_one_open_talk_per_learner_and_material(tmp_path):
+    """The Discuss button can be tapped twice; only one open talk may exist."""
+    db = tmp_path / "bot.db"
+    init_db(db)
+    now = utc_now_iso()
+    with connect(db) as conn:
+        learner_id = _new_learner(conn)
+        material_id = _new_material(conn)
+        conn.execute(
+            "INSERT INTO talks (learner_id, material_id, started_at, last_active_at) "
             "VALUES (?, ?, ?, ?)",
-            (learner_id, "2026-08-13T05:15:00+00:00", now, now),
+            (learner_id, material_id, now, now),
         )
         with pytest.raises(sqlite3.IntegrityError):
             conn.execute(
-                "INSERT INTO sessions (learner_id, scheduled_for, created_at, updated_at) "
+                "INSERT INTO talks (learner_id, material_id, started_at, last_active_at) "
                 "VALUES (?, ?, ?, ?)",
-                (learner_id, "2026-08-13T05:15:00+00:00", now, now),
+                (learner_id, material_id, now, now),
             )
 
 
-def test_session_state_is_constrained(tmp_path):
+def test_a_closed_talk_does_not_block_a_new_one(tmp_path):
     db = tmp_path / "bot.db"
     init_db(db)
     now = utc_now_iso()
     with connect(db) as conn:
         learner_id = _new_learner(conn)
-        with pytest.raises(sqlite3.IntegrityError):
-            conn.execute(
-                "INSERT INTO sessions (learner_id, scheduled_for, state, created_at, updated_at) "
-                "VALUES (?, ?, 'graduated', ?, ?)",
-                (learner_id, now, now, now),
-            )
-
-
-def test_half_open_sessions_are_findable(tmp_path):
-    """T-07's restart catch-up query: anything still open after a crash."""
-    db = tmp_path / "bot.db"
-    init_db(db)
-    now = utc_now_iso()
-    with connect(db) as conn:
-        learner_id = _new_learner(conn)
-        conn.executemany(
-            "INSERT INTO sessions (learner_id, scheduled_for, state, opened_at, "
-            "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-            [
-                (learner_id, "2026-08-12T05:15:00+00:00", "completed", now, now, now),
-                (learner_id, "2026-08-13T05:15:00+00:00", "open", now, now, now),
-            ],
+        material_id = _new_material(conn)
+        conn.execute(
+            "INSERT INTO talks (learner_id, material_id, started_at, last_active_at, closed_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (learner_id, material_id, now, now, now),
         )
-        conn.commit()
+        conn.execute(
+            "INSERT INTO talks (learner_id, material_id, started_at, last_active_at) "
+            "VALUES (?, ?, ?, ?)",
+            (learner_id, material_id, now, now),
+        )
+
+
+def test_undelivered_materials_are_findable(tmp_path):
+    """A material that was created but crashed before the Telegram send is retryable."""
+    db = tmp_path / "bot.db"
+    init_db(db)
+    with connect(db) as conn:
+        _new_material(conn, "flashcards")  # status defaults to 'created'
         rows = conn.execute(
-            "SELECT scheduled_for FROM sessions WHERE state = 'open' ORDER BY scheduled_for"
+            "SELECT mode FROM materials WHERE status = 'created' AND posted_at IS NULL"
         ).fetchall()
-    assert [row["scheduled_for"] for row in rows] == ["2026-08-13T05:15:00+00:00"]
+    assert [row["mode"] for row in rows] == ["flashcards"]
 
 
 def test_telegram_message_ids_deduplicate(tmp_path):

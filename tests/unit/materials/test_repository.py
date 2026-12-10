@@ -1,0 +1,213 @@
+"""Tests for the materials repository: training material and coaching talk CRUD.
+
+The database is a real temp SQLite file created by ``init_db`` so the foreign keys and
+partial unique index are exercised, not mocked. No network, no Telegram, no LLM.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+
+import pytest
+
+from babciobot.db import connect, init_db, utc_now_iso
+from babciobot.materials import Material, MaterialsRepository, MaterialStatus, Talk
+
+
+def _new_learner(conn: sqlite3.Connection, slug: str = "ania") -> int:
+    now = utc_now_iso()
+    cur = conn.execute(
+        "INSERT INTO learners (slug, display_name, created_at, updated_at) VALUES (?, ?, ?, ?)",
+        (slug, slug.title(), now, now),
+    )
+    return int(cur.lastrowid)
+
+
+@pytest.fixture
+def conn(tmp_path):
+    """An open connection to a freshly initialised database."""
+    db = tmp_path / "bot.db"
+    init_db(db)
+    connection = connect(db)
+    try:
+        yield connection
+    finally:
+        connection.close()
+
+
+@pytest.fixture
+def repo(conn):
+    return MaterialsRepository(conn)
+
+
+@pytest.fixture
+def learner_id(conn):
+    with conn:
+        return _new_learner(conn)
+
+
+# --- training material -------------------------------------------------------------
+
+
+def test_create_returns_a_stored_material(repo):
+    material = repo.create(
+        mode="flashcards",
+        content_json='{"cards": []}',
+        answer_key_json=None,
+        now_iso=utc_now_iso(),
+    )
+    assert isinstance(material, Material)
+    assert material.id > 0
+    assert material.mode == "flashcards"
+    assert material.content_json == '{"cards": []}'
+    assert material.answer_key_json is None
+    assert material.status is MaterialStatus.CREATED
+    assert material.group_message_id is None
+    assert material.posted_at is None
+    assert material.created_at
+
+
+def test_get_returns_none_for_unknown_id(repo):
+    assert repo.get(999) is None
+
+
+def test_get_round_trips_the_material(repo):
+    created = repo.create(
+        mode="picture",
+        content_json='{"scene": "rynek"}',
+        answer_key_json='{"answer": "rynek"}',
+        now_iso="2026-12-10T08:00:00+00:00",
+    )
+    assert repo.get(created.id) == created
+
+
+def test_latest_returns_the_newest_material(repo):
+    repo.create(mode="flashcards", content_json="{}", answer_key_json=None, now_iso="2026-12-09T08:00:00+00:00")
+    newest = repo.create(mode="picture", content_json="{}", answer_key_json=None, now_iso="2026-12-10T08:00:00+00:00")
+    assert repo.latest() == newest
+
+
+def test_latest_returns_none_when_nothing_was_created(repo):
+    assert repo.latest() is None
+
+
+def test_mark_posted_stamps_the_group_message_and_time(repo):
+    material = repo.create(mode="flashcards", content_json="{}", answer_key_json=None, now_iso=utc_now_iso())
+    posted_at = "2026-12-10T08:05:00+00:00"
+    assert repo.mark_posted(material.id, group_message_id=4242, now_iso=posted_at) is True
+
+    stored = repo.get(material.id)
+    assert stored is not None
+    assert stored.status is MaterialStatus.POSTED
+    assert stored.group_message_id == 4242
+    assert stored.posted_at == posted_at
+
+
+def test_mark_posted_is_not_repeatable(repo):
+    material = repo.create(mode="flashcards", content_json="{}", answer_key_json=None, now_iso=utc_now_iso())
+    assert repo.mark_posted(material.id, group_message_id=1, now_iso=utc_now_iso()) is True
+    assert repo.mark_posted(material.id, group_message_id=2, now_iso=utc_now_iso()) is False
+    stored = repo.get(material.id)
+    assert stored is not None and stored.group_message_id == 1
+
+
+def test_mark_failed_keeps_the_material_out_of_the_posted_state(repo):
+    material = repo.create(mode="flashcards", content_json="{}", answer_key_json=None, now_iso=utc_now_iso())
+    assert repo.mark_failed(material.id) is True
+    stored = repo.get(material.id)
+    assert stored is not None and stored.status is MaterialStatus.FAILED
+    assert repo.mark_failed(material.id) is False
+
+
+# --- coaching talk -----------------------------------------------------------------
+
+
+def _material(repo: MaterialsRepository) -> Material:
+    return repo.create(mode="flashcards", content_json="{}", answer_key_json=None, now_iso=utc_now_iso())
+
+
+def test_open_talk_creates_an_active_talk(repo, learner_id):
+    material = _material(repo)
+    talk = repo.open_talk(learner_id=learner_id, material_id=material.id, now_iso="2026-12-10T09:00:00+00:00")
+    assert isinstance(talk, Talk)
+    assert talk.id > 0
+    assert talk.learner_id == learner_id
+    assert talk.material_id == material.id
+    assert talk.started_at == "2026-12-10T09:00:00+00:00"
+    assert talk.last_active_at == talk.started_at
+    assert talk.closed_at is None
+    assert not talk.is_closed
+
+
+def test_open_talk_reuses_the_active_talk_for_the_same_material(repo, learner_id):
+    material = _material(repo)
+    first = repo.open_talk(learner_id=learner_id, material_id=material.id, now_iso="2026-12-10T09:00:00+00:00")
+    second = repo.open_talk(learner_id=learner_id, material_id=material.id, now_iso="2026-12-10T09:30:00+00:00")
+    assert second.id == first.id
+    assert second.started_at == first.started_at
+    assert second.last_active_at == "2026-12-10T09:30:00+00:00"
+
+
+def test_open_talk_for_a_different_material_is_a_different_talk(repo, learner_id):
+    first = repo.open_talk(
+        learner_id=learner_id, material_id=_material(repo).id, now_iso=utc_now_iso()
+    )
+    second = repo.open_talk(
+        learner_id=learner_id, material_id=_material(repo).id, now_iso=utc_now_iso()
+    )
+    assert first.id != second.id
+
+
+def test_open_talk_requires_an_existing_learner_and_material(repo, learner_id):
+    material = _material(repo)
+    with pytest.raises(sqlite3.IntegrityError):
+        repo.open_talk(learner_id=999, material_id=material.id, now_iso=utc_now_iso())
+    with pytest.raises(sqlite3.IntegrityError):
+        repo.open_talk(learner_id=learner_id, material_id=999, now_iso=utc_now_iso())
+
+
+def test_get_talk_returns_none_for_unknown_id(repo):
+    assert repo.get_talk(999) is None
+
+
+def test_find_talk_returns_the_newest_talk_for_the_pair(repo, learner_id):
+    material = _material(repo)
+    first = repo.open_talk(learner_id=learner_id, material_id=material.id, now_iso="2026-12-10T09:00:00+00:00")
+    repo.close_talk(first.id, now_iso="2026-12-10T10:00:00+00:00")
+    second = repo.open_talk(learner_id=learner_id, material_id=material.id, now_iso="2026-12-10T11:00:00+00:00")
+
+    found = repo.find_talk(learner_id=learner_id, material_id=material.id)
+    assert found == second
+    assert repo.get_talk(first.id).closed_at == "2026-12-10T10:00:00+00:00"
+
+
+def test_find_talk_returns_none_when_the_learner_never_opened_it(repo, learner_id):
+    assert repo.find_talk(learner_id=learner_id, material_id=_material(repo).id) is None
+
+
+def test_touch_talk_bumps_last_active(repo, learner_id):
+    talk = repo.open_talk(
+        learner_id=learner_id, material_id=_material(repo).id, now_iso="2026-12-10T09:00:00+00:00"
+    )
+    assert repo.touch_talk(talk.id, now_iso="2026-12-10T09:45:00+00:00") is True
+    stored = repo.get_talk(talk.id)
+    assert stored is not None and stored.last_active_at == "2026-12-10T09:45:00+00:00"
+
+
+def test_touch_talk_ignores_unknown_or_closed_talks(repo, learner_id):
+    assert repo.touch_talk(999, now_iso=utc_now_iso()) is False
+
+    talk = repo.open_talk(learner_id=learner_id, material_id=_material(repo).id, now_iso=utc_now_iso())
+    repo.close_talk(talk.id, now_iso=utc_now_iso())
+    assert repo.touch_talk(talk.id, now_iso=utc_now_iso()) is False
+
+
+def test_close_talk_then_open_again_starts_a_new_talk(repo, learner_id):
+    material = _material(repo)
+    first = repo.open_talk(learner_id=learner_id, material_id=material.id, now_iso="2026-12-10T09:00:00+00:00")
+    assert repo.close_talk(first.id, now_iso="2026-12-10T10:00:00+00:00") is True
+    assert repo.close_talk(first.id, now_iso="2026-12-10T10:05:00+00:00") is False
+
+    second = repo.open_talk(learner_id=learner_id, material_id=material.id, now_iso="2026-12-10T11:00:00+00:00")
+    assert second.id != first.id
+    assert second.closed_at is None

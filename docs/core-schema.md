@@ -1,22 +1,21 @@
-# Core SQLite schema (T-06 / FYR-182)
+# Core SQLite schema
 
 The bot's database is created by `babciobot/db/schema.py` via `init_db(path)`. It holds
-five tables and nothing else:
+six tables and nothing else:
 
 | Table | What it is |
 | --- | --- |
 | `learners` | Who the bot coaches |
-| `sessions` | One row per anchor occurrence per learner |
+| `materials` | One delivered training item per mode run |
+| `talks` | One learner discussing one material in a private chat |
 | `messages` | Append-only event log of Telegram traffic |
 | `llm_calls` | Every LLM call attempt (folded in from FYR-187) |
 | `config` | Runtime key/value state that outlives a restart |
 
 **There are deliberately no card, deck, review, or Leitner tables.** Those encode a
-pedagogy choice, and plan C's sequencing puts that choice in
-T-09 (decide the learning approach), after the
-foundations are standing. Adding them now would smuggle the decision into the layer that
-is supposed to survive it. The learning layer will add its own tables *next to* these,
-referencing `learners` and `sessions` by id; nothing here has to change when it does.
+pedagogy choice that belongs to a mode, not the foundation. A mode that needs extra
+structure adds its own tables later, next to these, referencing `materials` and `talks` by
+id.
 
 `init_db` is idempotent — every statement is `CREATE ... IF NOT EXISTS`, so it is safe to
 call on every boot. `connect(path)` is the only sanctioned way to open the file: it turns
@@ -24,38 +23,35 @@ on foreign keys (SQLite defaults them **off**, per connection, so `REFERENCES` i
 decoration without it) and puts the journal in WAL mode, which suits a long-running bot
 that a maintenance script may poke from another process.
 
+The bot calls `init_db` at start-up (`babciobot/bot/app.py::init_database`) before any
+read or write; `/status` reports whether the file is reachable.
+
 All `*_at` columns store ISO8601 UTC strings (`datetime.now(timezone.utc).isoformat()`),
-the convention `babciobot/llm/logging.py` established. `scheduled_for` in `sessions` is
-also a UTC instant, not a wall-clock time — see below.
+the convention `babciobot/llm/logging.py` established.
 
 ## Schema versioning: `PRAGMA user_version`, no migration runner
 
-The version is stamped in `PRAGMA user_version` (currently `2` — FYR-190 added
-`sessions.delivered_at`) and `init_db` **refuses to open a database stamped with a
-different version**: higher, because continuing would corrupt what newer code wrote; lower,
-because `CREATE TABLE IF NOT EXISTS` ignores the changed definition rather than applying
-it, so the file would silently keep its stale columns. An *unstamped* file (version `0`,
-e.g. one `LlmCallsLog` created first) is not that case and is completed normally. The fix
-for a stale file is to delete it — there is no production data behind it. That is the whole
-mechanism, and it is deliberately less than a migration framework:
+The version is stamped in `PRAGMA user_version` (currently `3` — the session table was
+replaced by `materials` and `talks`) and `init_db` **refuses to open a database stamped
+with a different version**: higher, because continuing would corrupt what newer code
+wrote; lower, because `CREATE TABLE IF NOT EXISTS` ignores the changed definition rather
+than applying it, so the file would silently keep its stale columns. An *unstamped* file
+(version `0`, e.g. one `LlmCallsLog` created first) is not that case and is completed
+normally. The fix for a stale file is to delete it — there is no production data behind
+it.
 
-- For this runway the database has no production data worth preserving. Two learners, and
-  the app is not yet deployed. A destructive schema change is answered by deleting the
-  file, not by writing a migration.
+- For this runway the database has no production data worth preserving. A destructive
+  schema change is answered by deleting the file, not by writing a migration.
 - Plain `CREATE TABLE IF NOT EXISTS` silently *ignores* a changed definition rather than
-  applying it. That is the actual hazard — a developer edits a column, the table already
-  exists, nothing happens, and the mismatch surfaces days later as a confusing
-  `IntegrityError`. `user_version` does not fix that on its own, but it gives a cheap
-  tripwire: bump `SCHEMA_VERSION` when you change the DDL, and the mismatch becomes a
-  question ("this file is version 1, code wants 2") instead of a silent divergence.
-- The forward guard is the part that actually earns its keep today: a stale copy of the
-  bot (an old launchd job that did not get restarted) will refuse to write to a database a
-  newer version created, instead of half-writing it.
+  applying it. `user_version` gives a cheap tripwire: bump `SCHEMA_VERSION` when you
+  change the DDL, and the mismatch becomes a question ("this file is version 2, code
+  wants 3") instead of a silent divergence.
+- The forward guard: a stale copy of the bot (an old launchd job that did not get
+  restarted) refuses to write to a database a newer version created.
 
 When there is real history worth keeping, add `babciobot/db/migrations.py` with an ordered
 list of `(from_version, sql)` steps and have `init_db` apply the ones above the stamped
-version. The `SCHEMA_VERSION` constant and the guard are already the hooks for that; no
-restructuring needed. Doing it now would be ceremony with no data behind it.
+version.
 
 ## `learners`
 
@@ -73,68 +69,67 @@ CREATE TABLE IF NOT EXISTS learners (
 CREATE INDEX IF NOT EXISTS ix_learners_active ON learners(active);
 ```
 
-Two rows: Ania and Piotr, each with a private DM chat. **What it deliberately does not
-store: anchor times.** Ania's 07:15 and Piotr's 21:00 are tunable knobs, and T-06 says every
-such number must be changeable in 30 seconds in `config.toml`. Keeping them in both places
-would create two sources of truth that drift; `slug` is how a config entry finds its
-learner row. Also absent: level, streak, progress — all pedagogy.
+Two rows: Ania and Piotr, each with a private DM chat. Identity and Telegram addressing
+only. No schedule lives here: modes run from an outside scheduler (ADR 0001), and timing
+is not a bot concern.
 
 Chat ids are nullable because they are discovered at runtime when each learner first
-messages the bot (blocked on FYR-180); **no chat id is hardcoded anywhere in this repo.**
-The shared group chat is not a learner and gets no row here — it is a singleton, stored in
-`config` under the key `group_chat_id`.
+messages the bot; **no chat id is hardcoded anywhere in this repo.** The shared group chat
+is not a learner and gets no row here — it is a singleton, stored in `config` under the
+key `group_chat_id`.
 
-## `sessions`
+## `materials`
 
 ```sql
-CREATE TABLE IF NOT EXISTS sessions (
+CREATE TABLE IF NOT EXISTS materials (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    learner_id INTEGER NOT NULL REFERENCES learners(id) ON DELETE CASCADE,
-    scheduled_for TEXT NOT NULL,        -- ISO8601 UTC instant of the anchor occurrence
-    state TEXT NOT NULL DEFAULT 'scheduled'
-        CHECK (state IN ('scheduled', 'open', 'completed', 'timed_out', 'missed', 'cancelled')),
-    opened_at TEXT,                     -- NULL while state = 'scheduled'; when the bot decided to run it
-    delivered_at TEXT,                  -- when the opening message actually reached Telegram (FYR-190)
-    last_activity_at TEXT,              -- last learner reply; drives timeout detection
-    closed_at TEXT,
-    close_reason TEXT,                  -- free text for the human reading the log
-    reply_count INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    UNIQUE (learner_id, scheduled_for)
+    mode TEXT NOT NULL,                 -- "flashcards" | "picture" | "presentation" | ...
+    content_json TEXT NOT NULL,         -- opaque JSON owned by the mode
+    answer_key_json TEXT,               -- what the learner should have said, or NULL
+    group_message_id INTEGER,           -- Telegram message id in the group
+    status TEXT NOT NULL DEFAULT 'created'
+        CHECK (status IN ('created', 'posted', 'failed')),
+    created_at TEXT NOT NULL,           -- ISO8601 UTC
+    posted_at TEXT                      -- NULL until Telegram accepted it
 );
-CREATE INDEX IF NOT EXISTS ix_sessions_state_scheduled ON sessions(state, scheduled_for);
-CREATE INDEX IF NOT EXISTS ix_sessions_learner_scheduled ON sessions(learner_id, scheduled_for DESC);
+CREATE INDEX IF NOT EXISTS ix_materials_created ON materials(created_at);
+CREATE INDEX IF NOT EXISTS ix_materials_mode_status ON materials(mode, status);
 ```
 
-This is the seam T-07 (scheduling and per-learner state) plugs its
-state machine into. The row is created when the occurrence is *scheduled*, not when it is
-delivered, which is what makes a miss detectable: a row still in `scheduled` with a
-`scheduled_for` in the past is the silent-07:15 failure mode T-07 calls out, and
-`ix_sessions_state_scheduled` is the index for that query. A row in `open` after a restart
-is a half-open session to resume or close; `last_activity_at` decides which.
+One row per mode run: the content the mode produced, the answer key the coach compares a
+drill against, and where it landed in the group. `content_json` and `answer_key_json` are
+opaque to the core — each mode owns the shape, so no pedagogy leaks into the foundation.
 
-`delivered_at` was added by FYR-190 (schema version 2) and is the one column that splits a
-question `opened_at` alone answers ambiguously. The state is written *before* the Telegram
-send, so a crash in between leaves a row in `open` — but "opened and the learner never saw
-anything" needs re-delivering, while "opened, delivered, and ignored" is a timeout. With one
-timestamp those two look identical, and the bot would either resend messages the learner
-already has or silently write off sessions that never left the machine. The timeout clock is
-measured from `COALESCE(last_activity_at, delivered_at, opened_at)`.
+`status` makes a crashed delivery visible. A row in `created` with no `posted_at` is a
+material that never reached Telegram; `mark_posted` moves it to `posted` with the group
+message id, `mark_failed` records a give-up so it is not retried blindly.
 
-The lifecycle over these columns — states, legal transitions, timeouts, and the extension
-point the learning layer plugs into — is [`session-state-machine.md`](session-state-machine.md),
-implemented in `babciobot/session/`. Nothing outside that package should `UPDATE sessions`.
+## `talks`
 
-`UNIQUE (learner_id, scheduled_for)` makes restart catch-up idempotent — the boot path can
-re-insert the day's session unconditionally (`INSERT ... ON CONFLICT DO NOTHING`) without
-producing duplicates. `scheduled_for` is stored as a UTC instant rather than a local
-wall-clock string so that ordering and "is it in the past" comparisons are plain string
-comparisons; the local anchor time it came from lives in `config.toml`.
+```sql
+CREATE TABLE IF NOT EXISTS talks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    learner_id INTEGER NOT NULL REFERENCES learners(id) ON DELETE CASCADE,
+    material_id INTEGER NOT NULL REFERENCES materials(id) ON DELETE CASCADE,
+    started_at TEXT NOT NULL,           -- when the learner opened the talk
+    last_active_at TEXT NOT NULL,       -- last turn or Discuss tap
+    closed_at TEXT                      -- NULL while the talk is active
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_talks_open
+    ON talks(learner_id, material_id) WHERE closed_at IS NULL;
+CREATE INDEX IF NOT EXISTS ix_talks_learner_activity
+    ON talks(learner_id, last_active_at DESC);
+```
 
-**What it deliberately does not store: anything about content.** No score, no card ids, no
-difficulty, no topic. A session here is a container with a lifecycle and nothing inside it.
-Whatever T-09 decides sessions *contain* becomes a separate table with a `session_id`.
+One learner talking about one training material in a private chat. This is the object the
+old `sessions` table was reaching for, cut down to what a conversation needs: who, about
+what, when it started, when it was last active, and whether it is closed. There is no
+scheduled slot, no timeout sweep, no missed-occurrence state.
+
+The partial unique index makes the Discuss button idempotent: tapping it twice reuses the
+open talk, while a closed talk allows a fresh one later. `ON DELETE CASCADE` means a
+deleted learner or material takes its talks with it, which is right — a talk has no
+meaning without both.
 
 ## `messages`
 
@@ -143,7 +138,7 @@ CREATE TABLE IF NOT EXISTS messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at TEXT NOT NULL,
     learner_id INTEGER REFERENCES learners(id) ON DELETE SET NULL,
-    session_id INTEGER REFERENCES sessions(id) ON DELETE SET NULL,
+    talk_id INTEGER REFERENCES talks(id) ON DELETE SET NULL,
     chat_id INTEGER NOT NULL,           -- DM or the shared group
     telegram_message_id INTEGER,        -- NULL for bot-internal events
     direction TEXT NOT NULL CHECK (direction IN ('in', 'out')),
@@ -151,26 +146,22 @@ CREATE TABLE IF NOT EXISTS messages (
     text TEXT,
     payload_json TEXT                   -- structured extras, kept out of columns
 );
-CREATE INDEX IF NOT EXISTS ix_messages_session ON messages(session_id, id);
+CREATE INDEX IF NOT EXISTS ix_messages_talk ON messages(talk_id, id);
 CREATE INDEX IF NOT EXISTS ix_messages_learner_created ON messages(learner_id, created_at);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_messages_telegram_id
     ON messages(chat_id, telegram_message_id) WHERE telegram_message_id IS NOT NULL;
 ```
 
 An append-only event log, not a mailbox: every message that crossed the Telegram boundary
-in either direction, so that "what actually happened at 07:15 on Tuesday" is answerable
-after the fact. Group messages are logged too, hence `chat_id` rather than only
-`learner_id`, and both learner and session links are nullable — a `/status` in the group
-belongs to neither.
+in either direction. Group messages are logged too, hence `chat_id` rather than only
+`learner_id`, and both links are nullable — a `/status` in the group belongs to neither.
 
-Both foreign keys are `ON DELETE SET NULL` rather than `CASCADE`: history should outlive
-the session it belonged to. The partial unique index makes replayed Telegram updates
-harmless — long polling can redeliver an update after a crash, and the second insert is a
-detectable conflict rather than a duplicate row.
+`talk_id` is the right link rather than `material_id`: a turn belongs to a conversation,
+and the conversation already knows its material (`talks.material_id`). Group announcements
+of a material are not turns, so they carry no talk link.
 
-**What it deliberately does not store: interpretation.** No correctness flag, no grade, no
-extracted vocabulary. `payload_json` is an escape hatch for transport-level detail, not a
-place to smuggle pedagogy in as JSON.
+Both foreign keys are `ON DELETE SET NULL` rather than `CASCADE`: history outlives the
+talk it belonged to. The partial unique index makes replayed Telegram updates harmless.
 
 ## `llm_calls`
 
@@ -196,17 +187,14 @@ CREATE INDEX IF NOT EXISTS ix_llm_calls_created ON llm_calls(created_at);
 CREATE INDEX IF NOT EXISTS ix_llm_calls_job_status ON llm_calls(job, status);
 ```
 
-The DDL text now lives in `babciobot/db/schema.py` as `CREATE_LLM_CALLS_SQL`, and
-`babciobot/llm/logging.py` imports it. This matters more than it looks: with
-`CREATE TABLE IF NOT EXISTS`, two copies of the statement that drift apart do not raise —
-whichever runs first wins and the other is silently ignored, so the running code and the
-schema it thinks it has quietly disagree. One string, imported, makes that impossible.
-Either creation order works, and `tests/unit/test_db.py` asserts the resulting columns are
-identical both ways.
+The DDL text lives in `babciobot/db/schema.py` as `CREATE_LLM_CALLS_SQL`, and
+`babciobot/llm/logging.py` imports it. One string, imported, makes a silent drift between
+two `CREATE TABLE IF NOT EXISTS` copies impossible. Either creation order works, and
+`tests/unit/test_db.py` asserts the resulting columns are identical both ways.
 
-The table has no `session_id` on purpose. Linking a call to a session would be useful, but
-it is the learning layer's business to know which calls belong to which session, and
-adding the column now would guess at its shape.
+The table has no `talk_id` on purpose. Linking a call to a conversation would be useful,
+but it is the coach's business to know which calls belong to which talk, and adding the
+column now would guess at its shape.
 
 ## `config`
 
@@ -223,8 +211,9 @@ Telegram update id, registration-watch state, the discovered `group_chat_id`, th
 weekly-heartbeat timestamp.
 
 **This is not a replacement for `config.toml`, and the two must not be confused.**
-`config.toml` is the human's file — model ids, anchor times, timeouts, word counts, every
-number T-06 says must be changeable in 30 seconds. It is read-only to the bot and lives in
-git. This table is the bot's file — values the *bot* discovers or advances at runtime, which
-a human never edits and which would be meaningless in version control. If you find yourself
-wanting to tune something by writing a row here, it belongs in `config.toml` instead.
+`config.toml` is the human's file — model ids, timeouts, chat ids, every number that must
+be changeable in 30 seconds. It is read-only to the bot, gitignored, and copied from
+`config.example.toml`. This table is
+the bot's file — values the *bot* discovers or advances at runtime, which a human never
+edits and which would be meaningless in version control. If you find yourself wanting to
+tune something by writing a row here, it belongs in `config.toml` instead.

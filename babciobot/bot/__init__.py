@@ -15,7 +15,7 @@ from babciobot.bot.handlers import (
     is_bootstrap_mode,
     strip_bot_mention,
 )
-from babciobot.bot.status import StatusReport, collect_status, next_anchor
+from babciobot.bot.status import StatusReport, collect_status
 
 __all__ = [
     "build_application",
@@ -27,5 +27,4 @@ __all__ = [
     "strip_bot_mention",
     "StatusReport",
     "collect_status",
-    "next_anchor",
 ]

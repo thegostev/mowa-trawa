@@ -15,10 +15,10 @@ from typing import Any
 import pytest
 
 from babciobot.bot import handlers
-from babciobot.bot.app import build_application, log_startup_state
+from babciobot.bot.app import build_application, init_database, log_startup_state
 from babciobot.bot.logging_setup import configure_logging
-from babciobot.bot.status import check_database, collect_status, next_anchor
-from babciobot.config import LearnerConfig
+from babciobot.bot.status import check_database, collect_status
+from babciobot.db import SCHEMA_VERSION, connect, schema_version
 from tests.unit.conftest import make_config
 
 PRIVATE = "private"
@@ -212,7 +212,10 @@ async def test_start_reports_the_chat_id(tmp_config):
     """/start prints the chat id — this is how FYR-180 captures the three ids."""
     update = make_update("/start", chat_id=555, chat_type=PRIVATE)
     await handlers.start_command(update, make_context(tmp_config))
-    assert "555" in update.effective_message.replies[0]
+    text = update.effective_message.replies[0]
+    assert "555" in text
+    # The retired vocabulary must not come back through the handshake text.
+    assert "sesje" not in text and "T-07" not in text
 
 
 # --------------------------------------------------------------------------- /status
@@ -226,8 +229,7 @@ async def test_status_without_chat_ids_says_so(tmp_config):
     assert "NOT CONFIGURED" in text
     assert "bootstrap" in text
     assert "this chat: 777" in text  # so Ania can copy the id straight out
-    assert "07:15 Europe/Warsaw" in text
-    assert "21:00 Europe/Warsaw" in text
+    assert "anchors" not in text
 
 
 @pytest.mark.asyncio
@@ -316,25 +318,17 @@ def test_check_database_does_not_create_the_file(tmp_path):
     assert not missing.exists()
 
 
-# ---------------------------------------------------------------- anchors + timezone
+# ------------------------------------------------------------------ database start-up
 
 
-@pytest.mark.parametrize(
-    "now_utc,expected_local",
-    [
-        # 04:00 UTC on 13 Aug is 06:00 Warsaw — today's 07:15 is still ahead.
-        (datetime(2026, 8, 13, 4, 0, tzinfo=UTC), "2026-08-13 07:15"),
-        # 09:00 UTC is 11:00 Warsaw — 07:15 has passed, so tomorrow.
-        (datetime(2026, 8, 13, 9, 0, tzinfo=UTC), "2026-08-14 07:15"),
-    ],
-)
-def test_next_anchor_uses_the_learners_timezone(now_utc, expected_local):
-    from datetime import time as dt_time
+def test_init_database_creates_the_schema_before_polling(tmp_config):
+    """Nothing used to call init_db at boot, so /status reported a missing file forever."""
+    path = init_database(tmp_config)
+    assert path == tmp_config.storage.db_path
+    assert path.exists()
 
-    ania = LearnerConfig(
-        key="ania", display_name="Ania", anchor_time=dt_time(7, 15), timezone="Europe/Warsaw"
-    )
-    assert next_anchor(ania, now_utc).strftime("%Y-%m-%d %H:%M") == expected_local
+    with connect(path) as conn:
+        assert schema_version(conn) == SCHEMA_VERSION
 
 
 # --------------------------------------------------------------- wiring and logging

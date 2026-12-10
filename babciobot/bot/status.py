@@ -3,10 +3,9 @@
 Built as data first (``StatusReport``) and rendered second, so the whole thing is testable
 without Telegram, an event loop, or a network. What it reports is chosen for a service
 running unattended on a Mac under launchd: the five questions Ania would otherwise have to
-ssh in and answer by hand — is it up and for how long, does it know where to send the daily
-sessions, are the chat ids configured yet, is the database reachable, which models are in
-use. It also prints the id of the chat it was called from, which is how the T-03/FYR-180
-chat ids get captured in the first place.
+ssh in and answer by hand — is it up and for how long, are the chat ids configured yet, is
+the database reachable, which models are in use. It also prints the id of the chat it was
+called from, which is how the T-03/FYR-180 chat ids get captured in the first place.
 """
 
 from __future__ import annotations
@@ -17,7 +16,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
-from babciobot.config import Config, LearnerConfig
+from babciobot.config import Config
 
 
 @dataclass(frozen=True)
@@ -31,18 +30,6 @@ class ChatStatus:
 
 
 @dataclass(frozen=True)
-class LearnerStatus:
-    """One learner's anchor schedule, resolved in their own timezone."""
-
-    key: str
-    display_name: str
-    anchor_time: str  # "HH:MM"
-    timezone: str
-    next_anchor_local: str  # ISO-ish local wall-clock of the next firing
-    dm_configured: bool
-
-
-@dataclass(frozen=True)
 class StatusReport:
     """Everything ``/status`` answers, as data. Render with ``as_text``."""
 
@@ -51,7 +38,6 @@ class StatusReport:
     bot_username: str
     bootstrap_mode: bool  # no chat ids configured yet — bot answers anywhere
     chats: tuple[ChatStatus, ...]
-    learners: tuple[LearnerStatus, ...]
     db_path: Path
     db_ok: bool
     db_detail: str
@@ -95,14 +81,6 @@ class StatusReport:
                 "Put the ids above into config.toml [chats] and restart."
             )
 
-        lines.append("anchors:")
-        for learner in self.learners:
-            dm = "DM ok" if learner.dm_configured else "DM id missing"
-            lines.append(
-                f"  {learner.display_name}: {learner.anchor_time} {learner.timezone} "
-                f"— next {learner.next_anchor_local} ({dm})"
-            )
-
         lines.append(f"database: {'ok' if self.db_ok else 'PROBLEM'} — {self.db_detail}")
         if not redact:
             lines.append(f"  path: {self.db_path}")
@@ -126,27 +104,6 @@ def _format_uptime(delta: timedelta) -> str:
     if days:
         return f"{days}d {hours:02d}:{minutes:02d}:{seconds:02d}"
     return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
-
-
-def next_anchor(learner: LearnerConfig, now: datetime) -> datetime:
-    """Return the learner's next anchor firing, in their own timezone.
-
-    T-07 owns the actual JobQueue; this is only the human-readable "when next" that makes
-    ``/status`` useful, and it is deliberately timezone-explicit — the wall-clock time is
-    interpreted in the learner's configured zone, never the host's.
-
-    Args:
-        learner: The learner whose anchor time and timezone to use.
-        now: Reference instant (aware or naive; naive is read as the learner's local time).
-    """
-    tz = learner.tzinfo
-    local_now = now.astimezone(tz) if now.tzinfo else now.replace(tzinfo=tz)
-    candidate = datetime.combine(local_now.date(), learner.anchor_time, tzinfo=tz)
-    if candidate <= local_now:
-        candidate = datetime.combine(
-            local_now.date() + timedelta(days=1), learner.anchor_time, tzinfo=tz
-        )
-    return candidate
 
 
 def _read_only_uri(db_path: Path) -> str:
@@ -209,7 +166,7 @@ def collect_status(
     """Gather the current status of the bot into a ``StatusReport``.
 
     Args:
-        config: Loaded config — chats, learners, models, storage and log paths.
+        config: Loaded config — chats, models, storage and log paths.
         started_at: When the process started (aware datetime).
         now: Reference instant; defaults to ``datetime.now`` in ``started_at``'s zone.
     """
@@ -233,18 +190,6 @@ def collect_status(
             )
         )
 
-    learners = tuple(
-        LearnerStatus(
-            key=key,
-            display_name=learner.display_name,
-            anchor_time=learner.anchor_time.strftime("%H:%M"),
-            timezone=learner.timezone,
-            next_anchor_local=next_anchor(learner, moment).strftime("%Y-%m-%d %H:%M"),
-            dm_configured=config.chats.is_configured(key),
-        )
-        for key, learner in sorted(config.learners.items())
-    )
-
     db_ok, db_detail = check_database(config.storage.db_path)
 
     return StatusReport(
@@ -253,7 +198,6 @@ def collect_status(
         bot_username=config.telegram.bot_username,
         bootstrap_mode=not config.chats.allowed_ids(),
         chats=tuple(chats),
-        learners=learners,
         db_path=config.storage.db_path,
         db_ok=db_ok,
         db_detail=db_detail,
@@ -264,9 +208,7 @@ def collect_status(
 
 __all__ = [
     "ChatStatus",
-    "LearnerStatus",
     "StatusReport",
     "check_database",
     "collect_status",
-    "next_anchor",
 ]

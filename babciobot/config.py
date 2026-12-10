@@ -12,9 +12,8 @@ Two things the rest of the codebase depends on and that are easy to get wrong:
   rather than fake numbers, and asking for one before it is set raises a ``ConfigError``
   that spells out the fix. Nothing crashes merely because they are unset — the bot boots
   in bootstrap mode so Ania can read the ids off ``/status``.
-* **Anchor times are Europe/Warsaw wall-clock, and the timezone is explicit per learner.**
-  Never inherit it from the Mac's locale: a laptop that travels would silently move the
-  07:15 session.
+* **Learners are identity only.** Daily timing moved to the outside scheduler (ADR 0001);
+  what remains per learner is the slug used as a key and the display name the bot uses.
 """
 
 from __future__ import annotations
@@ -22,10 +21,8 @@ from __future__ import annotations
 import os
 import tomllib
 from dataclasses import dataclass, field
-from datetime import time as dt_time
 from pathlib import Path
 from typing import cast
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 # Chat ids are Telegram integers (negative for groups); 0 is never valid, so it is the
 # "not captured yet" sentinel. Written out so grep finds every place that assumes it.
@@ -146,17 +143,10 @@ class ChatsConfig:
 
 @dataclass(frozen=True)
 class LearnerConfig:
-    """One learner: who they are and when their daily session fires (T-07)."""
+    """One learner: their stable key and how the bot addresses them."""
 
-    key: str  # stable id used in [chats] and, later, as the DB foreign key
+    key: str  # stable id used in [chats] and as the DB foreign key
     display_name: str
-    anchor_time: dt_time  # wall-clock in ``timezone``, not UTC
-    timezone: str  # IANA name, e.g. "Europe/Warsaw" — explicit, never the host locale
-
-    @property
-    def tzinfo(self) -> ZoneInfo:
-        """Return the learner's timezone as a ``ZoneInfo`` (validated at load time)."""
-        return ZoneInfo(self.timezone)
 
 
 @dataclass(frozen=True)
@@ -308,53 +298,23 @@ def _parse_logs(raw: dict[str, object], repo_root: Path) -> LogConfig:
         raise ConfigError(f"Bad [logs] value: {exc}") from exc
 
 
-def _parse_anchor_time(value: object, learner_key: str) -> dt_time:
-    """Parse an ``"HH:MM"`` anchor time.
-
-    Raises:
-        ConfigError: if the value is not a 24-hour ``HH:MM`` string.
-    """
-    text = str(value)
-    try:
-        return dt_time.fromisoformat(text)
-    except ValueError as exc:
-        raise ConfigError(
-            f"Bad anchor_time {text!r} for learner {learner_key!r}: "
-            f"use 24-hour HH:MM wall-clock, e.g. \"07:15\"."
-        ) from exc
-
-
 def _parse_learners(raw: dict[str, object]) -> dict[str, LearnerConfig]:
     """Build the learner table from ``[learners.<key>]`` sub-tables.
 
     Raises:
-        ConfigError: on a missing key, a bad anchor time, or an unknown timezone.
+        ConfigError: on a missing key or a sub-table that is not a table.
     """
     learners: dict[str, LearnerConfig] = {}
     for key, body in raw.items():
         if not isinstance(body, dict):
             raise ConfigError(
-                f"[learners.{key}] must be a table with display_name, anchor_time, timezone."
+                f"[learners.{key}] must be a table with display_name."
             )
         try:
             display_name = str(body["display_name"])
-            anchor_time = _parse_anchor_time(body["anchor_time"], str(key))
-            timezone = str(body["timezone"])
         except KeyError as exc:
             raise ConfigError(f"Missing [learners.{key}] key: {exc}") from exc
-        try:
-            ZoneInfo(timezone)
-        except (ZoneInfoNotFoundError, ValueError) as exc:
-            raise ConfigError(
-                f"Unknown timezone {timezone!r} for learner {key!r}: use an IANA name "
-                f"such as \"Europe/Warsaw\"."
-            ) from exc
-        learners[str(key)] = LearnerConfig(
-            key=str(key),
-            display_name=display_name,
-            anchor_time=anchor_time,
-            timezone=timezone,
-        )
+        learners[str(key)] = LearnerConfig(key=str(key), display_name=display_name)
     return learners
 
 

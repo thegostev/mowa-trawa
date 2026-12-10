@@ -51,16 +51,12 @@ ania = 0
 piotr = 0
 
 [learners.ania]
-# Anchor times are wall-clock in the learner's own timezone, never the Mac's locale
-# (a travelling laptop must not move the 07:15 session). T-07 reads these.
+# Identity only. Modes run from an outside scheduler (ADR 0001), so the bot stores no
+# daily timing. The key is how config entries and chat ids find each learner.
 display_name = "Ania"
-anchor_time = "07:15"
-timezone = "Europe/Warsaw"
 
 [learners.piotr]
 display_name = "Piotr"
-anchor_time = "21:00"
-timezone = "Europe/Warsaw"
 
 [logs]
 # Rotating log files — launchd (FYR-184) tails these; stdout alone is not enough for a

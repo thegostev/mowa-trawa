@@ -1,0 +1,207 @@
+"""SQLite access for training material and coaching talk — the only place that writes them.
+
+Callers supply an open connection from :func:`babciobot.db.schema.connect`, so the bot
+keeps one connection for its life and tests can hand in a temp-file database. Nothing here
+knows about Telegram, LLMs or modes: it stores opaque JSON and timestamps.
+
+The talk writes are idempotent in the ways the bot needs them to be. ``open_talk`` reuses
+an already-open talk for the same learner/material pair (the Discuss button can be tapped
+twice, and the partial unique index makes the race harmless); ``touch_talk`` only moves an
+open talk; ``close_talk`` only closes one that is still open.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+
+from babciobot.materials.models import Material, MaterialStatus, Talk
+
+_MATERIAL_COLUMNS = (
+    "id, mode, content_json, answer_key_json, group_message_id, status, created_at, posted_at"
+)
+_TALK_COLUMNS = "id, learner_id, material_id, started_at, last_active_at, closed_at"
+
+
+class MaterialsRepository:
+    """CRUD over ``materials`` and ``talks``, returning frozen snapshots."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        """Args:
+        conn: An open connection from :func:`babciobot.db.schema.connect`.
+        """
+        self._conn = conn
+        self._conn.row_factory = sqlite3.Row
+
+    # --- materials ----------------------------------------------------------------
+
+    def create(
+        self,
+        *,
+        mode: str,
+        content_json: str,
+        answer_key_json: str | None = None,
+        now_iso: str,
+    ) -> Material:
+        """Store a freshly built material in ``created`` status and return it.
+
+        Args:
+            mode: Mode name, e.g. ``"flashcards"``.
+            content_json: Opaque JSON the mode produced for delivery.
+            answer_key_json: Opaque JSON the coach compares the drill against, or None.
+            now_iso: ISO8601 UTC value for ``created_at``.
+        """
+        with self._conn:
+            cur = self._conn.execute(
+                "INSERT INTO materials (mode, content_json, answer_key_json, status, created_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (mode, content_json, answer_key_json, MaterialStatus.CREATED.value, now_iso),
+            )
+        material_id = int(cur.lastrowid or 0)
+        stored = self.get(material_id)
+        assert stored is not None  # the insert above just wrote it
+        return stored
+
+    def get(self, material_id: int) -> Material | None:
+        """Return one material by id, or None when there is no such row."""
+        row = self._conn.execute(
+            f"SELECT {_MATERIAL_COLUMNS} FROM materials WHERE id = ?", (material_id,)
+        ).fetchone()
+        return Material.from_row(row) if row is not None else None
+
+    def latest(self) -> Material | None:
+        """Return the most recently created material, or None when none exist.
+
+        The plain-DM-without-a-Discuss-button route needs a "what were we just talking
+        about" candidate; the routing rule itself belongs to the coach, not here.
+        """
+        row = self._conn.execute(
+            f"SELECT {_MATERIAL_COLUMNS} FROM materials ORDER BY created_at DESC, id DESC LIMIT 1"
+        ).fetchone()
+        return Material.from_row(row) if row is not None else None
+
+    def mark_posted(self, material_id: int, *, group_message_id: int, now_iso: str) -> bool:
+        """Move a ``created`` material to ``posted`` with its Telegram message id.
+
+        Returns:
+            True if this call moved the row; False if it was missing or already terminal.
+        """
+        with self._conn:
+            cur = self._conn.execute(
+                "UPDATE materials SET status = ?, group_message_id = ?, posted_at = ? "
+                "WHERE id = ? AND status = ?",
+                (
+                    MaterialStatus.POSTED.value,
+                    group_message_id,
+                    now_iso,
+                    material_id,
+                    MaterialStatus.CREATED.value,
+                ),
+            )
+        return cur.rowcount == 1
+
+    def mark_failed(self, material_id: int) -> bool:
+        """Move a ``created`` material to ``failed`` so it is never retried blindly.
+
+        Returns:
+            True if this call moved the row; False if it was missing or already terminal.
+        """
+        with self._conn:
+            cur = self._conn.execute(
+                "UPDATE materials SET status = ? WHERE id = ? AND status = ?",
+                (MaterialStatus.FAILED.value, material_id, MaterialStatus.CREATED.value),
+            )
+        return cur.rowcount == 1
+
+    # --- talks --------------------------------------------------------------------
+
+    def open_talk(self, *, learner_id: int, material_id: int, now_iso: str) -> Talk:
+        """Return the open talk for this learner/material pair, creating one if needed.
+
+        Opening an already-open talk bumps ``last_active_at``: tapping Discuss is activity.
+
+        Args:
+            learner_id: ``learners.id``.
+            material_id: ``materials.id``.
+            now_iso: ISO8601 UTC value for both timestamps of a new talk.
+
+        Raises:
+            sqlite3.IntegrityError: if the learner or material does not exist.
+        """
+        existing = self._find_open_talk(learner_id, material_id)
+        if existing is not None:
+            self.touch_talk(existing.id, now_iso=now_iso)
+            refreshed = self.get_talk(existing.id)
+            assert refreshed is not None  # touched above
+            return refreshed
+
+        with self._conn:
+            cur = self._conn.execute(
+                "INSERT INTO talks (learner_id, material_id, started_at, last_active_at) "
+                "VALUES (?, ?, ?, ?)",
+                (learner_id, material_id, now_iso, now_iso),
+            )
+        talk_id = int(cur.lastrowid or 0)
+        stored = self.get_talk(talk_id)
+        assert stored is not None  # the insert above just wrote it
+        return stored
+
+    def get_talk(self, talk_id: int) -> Talk | None:
+        """Return one talk by id, or None when there is no such row."""
+        row = self._conn.execute(
+            f"SELECT {_TALK_COLUMNS} FROM talks WHERE id = ?", (talk_id,)
+        ).fetchone()
+        return Talk.from_row(row) if row is not None else None
+
+    def find_talk(self, *, learner_id: int, material_id: int) -> Talk | None:
+        """Return the newest talk for a learner/material pair, closed or open."""
+        row = self._conn.execute(
+            f"SELECT {_TALK_COLUMNS} FROM talks WHERE learner_id = ? AND material_id = ? "
+            "ORDER BY started_at DESC, id DESC LIMIT 1",
+            (learner_id, material_id),
+        ).fetchone()
+        return Talk.from_row(row) if row is not None else None
+
+    def latest_talk(self, learner_id: int) -> Talk | None:
+        """Return a learner's most recently active talk, or None."""
+        row = self._conn.execute(
+            f"SELECT {_TALK_COLUMNS} FROM talks WHERE learner_id = ? "
+            "ORDER BY last_active_at DESC, id DESC LIMIT 1",
+            (learner_id,),
+        ).fetchone()
+        return Talk.from_row(row) if row is not None else None
+
+    def _find_open_talk(self, learner_id: int, material_id: int) -> Talk | None:
+        """Return the open talk for a pair, if one exists."""
+        row = self._conn.execute(
+            f"SELECT {_TALK_COLUMNS} FROM talks "
+            "WHERE learner_id = ? AND material_id = ? AND closed_at IS NULL",
+            (learner_id, material_id),
+        ).fetchone()
+        return Talk.from_row(row) if row is not None else None
+
+    def touch_talk(self, talk_id: int, *, now_iso: str) -> bool:
+        """Bump ``last_active_at`` on an open talk.
+
+        Returns:
+            True if the talk was open, False if it was missing or already closed.
+        """
+        with self._conn:
+            cur = self._conn.execute(
+                "UPDATE talks SET last_active_at = ? WHERE id = ? AND closed_at IS NULL",
+                (now_iso, talk_id),
+            )
+        return cur.rowcount == 1
+
+    def close_talk(self, talk_id: int, *, now_iso: str) -> bool:
+        """Stamp ``closed_at`` on an open talk.
+
+        Returns:
+            True if this call closed it, False if it was missing or already closed.
+        """
+        with self._conn:
+            cur = self._conn.execute(
+                "UPDATE talks SET closed_at = ?, last_active_at = ? "
+                "WHERE id = ? AND closed_at IS NULL",
+                (now_iso, now_iso, talk_id),
+            )
+        return cur.rowcount == 1

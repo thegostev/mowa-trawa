@@ -1,19 +1,21 @@
-"""Canonical SQLite schema for babciobot — the pedagogy-agnostic core (T-06).
+"""Canonical SQLite schema for babciobot — the pedagogy-agnostic core.
 
-Plan C sequences the foundations before the learning approach, so this module holds
-*only* the five tables that are true regardless of which approach T-09 picks:
-``learners``, ``sessions``, ``messages``, ``llm_calls``, ``config``. There are
-deliberately no card, deck, or Leitner tables here — adding them now would bake a
-pedagogy choice into the foundation, which is exactly the mistake the sequencing exists
-to prevent. The learning layer will add its own tables later, next to these, not inside
-them.
+The bot posts one **training material** (a flashcards set, a picture, a presentation
+topic) to the group, and a learner opens a **coaching talk** about that material in a
+private chat. Those two objects replace the retired "session" concept: there is no
+scheduled daily slot any more, because modes run from an outside scheduler (ADR 0001).
 
-The DDL lives here as data (``TABLES``) rather than as one blob of SQL so that
-``init_db`` can apply tables and their indexes in dependency order, and so that
-``docs/core-schema.md`` has a single source it can be checked against. ``llm_calls`` was
-created first by :mod:`babciobot.llm.logging` (FYR-187); its definition now lives here and
-that module imports it, because two ``CREATE TABLE IF NOT EXISTS`` statements for the same
-table would silently diverge instead of failing loudly.
+The tables here are the ones true regardless of the learning approach: ``learners``,
+``materials``, ``talks``, ``messages``, ``llm_calls``, ``config``. There are deliberately
+no card, deck, or Leitner tables — adding them now would bake a pedagogy choice into the
+foundation. A mode that needs extra structure adds its own tables later, next to these.
+
+The DDL lives here as data (``TABLES``) rather than as one blob of SQL so that ``init_db``
+can apply tables and their indexes in dependency order, and so that
+``docs/core-schema.md`` has a single source it can be checked against. ``llm_calls`` is
+created by :mod:`babciobot.llm.logging` too; that module imports the definition from here,
+because two ``CREATE TABLE IF NOT EXISTS`` statements for the same table would silently
+diverge instead of failing loudly.
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ from pathlib import Path
 # Bumped only when the DDL below changes in a way an existing database cannot satisfy by
 # re-running ``init_db``. Stamped into ``PRAGMA user_version``; see ``docs/core-schema.md``
 # for why there is no migration runner yet.
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 class SchemaError(Exception):
@@ -48,11 +50,10 @@ class Table:
 
 
 # --- learners ---------------------------------------------------------------------
-# Identity only. Anchor times (Ania 07:15, Piotr 21:00) stay in config.toml per T-06's
-# "changeable in 30 seconds" rule — duplicating them here would create two sources of
-# truth. ``slug`` is the join key between the two. Chat ids are runtime-discovered
-# (blocked on FYR-180) and therefore nullable; the shared group chat is not a learner and
-# lives in the ``config`` table under ``group_chat_id``.
+# Identity only. Display names live in config.toml keyed by slug, so the human can change
+# how the bot addresses a learner without a database edit. ``slug`` is the join key.
+# Chat ids are runtime-discovered (blocked on FYR-180) and therefore nullable; the shared
+# group chat is not a learner and lives in the ``config`` table under ``group_chat_id``.
 CREATE_LEARNERS_SQL = """
 CREATE TABLE IF NOT EXISTS learners (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -66,41 +67,52 @@ CREATE TABLE IF NOT EXISTS learners (
 );
 """
 
-# --- sessions ---------------------------------------------------------------------
-# The seam T-07 builds its state machine on: one row per anchor occurrence per learner,
-# created when the occurrence is scheduled and mutated as it opens and closes. Nothing
-# about *content* is stored — no score, no cards, no level.
-# FYR-190 added ``delivered_at`` (schema version 2): ``opened_at`` is when the bot decided
-# to run the occurrence, ``delivered_at`` is when the message actually reached Telegram.
-# A crash between the two is the difference between "re-send it" and "the learner ignored
-# it", and one column cannot answer both.
-CREATE_SESSIONS_SQL = """
-CREATE TABLE IF NOT EXISTS sessions (
+# --- materials --------------------------------------------------------------------
+# One delivered item: the content a mode produced, the answer key the coach compares
+# against, and where it landed in the group. Content is opaque JSON text owned by the
+# mode; the core only stores it. ``status`` distinguishes a material that crashed before
+# the Telegram send (``created``) from one the group actually saw (``posted``).
+CREATE_MATERIALS_SQL = """
+CREATE TABLE IF NOT EXISTS materials (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    mode TEXT NOT NULL,
+    content_json TEXT NOT NULL,
+    answer_key_json TEXT,
+    group_message_id INTEGER,
+    status TEXT NOT NULL DEFAULT 'created'
+        CHECK (status IN ('created', 'posted', 'failed')),
+    created_at TEXT NOT NULL,
+    posted_at TEXT
+);
+"""
+
+# --- talks ------------------------------------------------------------------------
+# One learner talking about one training material in a private chat. A talk replaces the
+# old "session" row: it has a start, a last activity, and an optional close, and nothing
+# about the learner's schedule. The partial unique index makes the Discuss button
+# idempotent: tapping it twice reuses the open talk, while a closed talk allows a fresh
+# one later.
+CREATE_TALKS_SQL = """
+CREATE TABLE IF NOT EXISTS talks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     learner_id INTEGER NOT NULL REFERENCES learners(id) ON DELETE CASCADE,
-    scheduled_for TEXT NOT NULL,
-    state TEXT NOT NULL DEFAULT 'scheduled'
-        CHECK (state IN ('scheduled', 'open', 'completed', 'timed_out', 'missed', 'cancelled')),
-    opened_at TEXT,
-    delivered_at TEXT,
-    last_activity_at TEXT,
-    closed_at TEXT,
-    close_reason TEXT,
-    reply_count INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    UNIQUE (learner_id, scheduled_for)
+    material_id INTEGER NOT NULL REFERENCES materials(id) ON DELETE CASCADE,
+    started_at TEXT NOT NULL,
+    last_active_at TEXT NOT NULL,
+    closed_at TEXT
 );
 """
 
 # --- messages ---------------------------------------------------------------------
 # Append-only event log of everything that crossed the Telegram boundary, in or out.
+# ``talk_id`` links a turn to the coaching talk it belongs to; group chatter and
+# announcements belong to no talk, hence nullable.
 CREATE_MESSAGES_SQL = """
 CREATE TABLE IF NOT EXISTS messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at TEXT NOT NULL,
     learner_id INTEGER REFERENCES learners(id) ON DELETE SET NULL,
-    session_id INTEGER REFERENCES sessions(id) ON DELETE SET NULL,
+    talk_id INTEGER REFERENCES talks(id) ON DELETE SET NULL,
     chat_id INTEGER NOT NULL,
     telegram_message_id INTEGER,
     direction TEXT NOT NULL CHECK (direction IN ('in', 'out')),
@@ -149,29 +161,41 @@ TABLES: tuple[Table, ...] = (
             "CREATE INDEX IF NOT EXISTS ix_learners_active ON learners(active);",
         ),
         why=(
-            "Who the bot coaches. Identity and Telegram addressing only; anchor times "
+            "Who the bot coaches. Identity and Telegram addressing only; display names "
             "stay in config.toml, keyed by slug."
         ),
     ),
     Table(
-        name="sessions",
-        ddl=CREATE_SESSIONS_SQL,
+        name="materials",
+        ddl=CREATE_MATERIALS_SQL,
         indexes=(
-            "CREATE INDEX IF NOT EXISTS ix_sessions_state_scheduled "
-            "ON sessions(state, scheduled_for);",
-            "CREATE INDEX IF NOT EXISTS ix_sessions_learner_scheduled "
-            "ON sessions(learner_id, scheduled_for DESC);",
+            "CREATE INDEX IF NOT EXISTS ix_materials_created ON materials(created_at);",
+            "CREATE INDEX IF NOT EXISTS ix_materials_mode_status ON materials(mode, status);",
         ),
         why=(
-            "One row per anchor occurrence per learner. Open/close lifecycle, timeout "
-            "detection, and restart catch-up (T-07) all read this table."
+            "One delivered item per mode run. Content and answer key are opaque JSON; "
+            "status/posted_at/group_message_id make a crashed send retryable."
+        ),
+    ),
+    Table(
+        name="talks",
+        ddl=CREATE_TALKS_SQL,
+        indexes=(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ux_talks_open "
+            "ON talks(learner_id, material_id) WHERE closed_at IS NULL;",
+            "CREATE INDEX IF NOT EXISTS ix_talks_learner_activity "
+            "ON talks(learner_id, last_active_at DESC);",
+        ),
+        why=(
+            "One learner talking about one training material in a DM. The partial unique "
+            "index reuses an open talk when the Discuss button is tapped twice."
         ),
     ),
     Table(
         name="messages",
         ddl=CREATE_MESSAGES_SQL,
         indexes=(
-            "CREATE INDEX IF NOT EXISTS ix_messages_session ON messages(session_id, id);",
+            "CREATE INDEX IF NOT EXISTS ix_messages_talk ON messages(talk_id, id);",
             "CREATE INDEX IF NOT EXISTS ix_messages_learner_created "
             "ON messages(learner_id, created_at);",
             "CREATE UNIQUE INDEX IF NOT EXISTS ux_messages_telegram_id "

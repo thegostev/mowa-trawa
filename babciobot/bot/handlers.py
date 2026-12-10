@@ -229,7 +229,7 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     await message.reply_text(
         f"Cześć! Tu Babcia (@{config.telegram.bot_username}).\n"
         f"Chat id: {chat_id}\n"
-        "Na razie tylko echo i /status — sesje przyjdą wkrótce (T-07)."
+        "Na razie tylko echo i /status — materiały treningowe i rozmowy przyjdą wkrótce."
     )
 
 

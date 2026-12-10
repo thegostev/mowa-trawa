@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import dataclasses
 import os
-from datetime import time as dt_time
 from pathlib import Path
 
 import pytest
@@ -133,10 +132,10 @@ def test_real_config_has_telegram_chats_and_learners():
     assert cfg.chats.group == UNSET_CHAT_ID
     assert sorted(cfg.chats.unconfigured()) == ["ania", "group", "piotr"]
     assert cfg.chats.allowed_ids() == set()
-    # Anchor times from T-07, with an explicit timezone (never the host locale).
-    assert cfg.learners["ania"].anchor_time == dt_time(7, 15)
-    assert cfg.learners["piotr"].anchor_time == dt_time(21, 0)
-    assert {learner.timezone for learner in cfg.learners.values()} == {"Europe/Warsaw"}
+    # Learners are identity only — scheduling moved outside the bot (ADR 0001).
+    assert sorted(cfg.learners) == ["ania", "piotr"]
+    assert cfg.learners["ania"].display_name == "Ania"
+    assert cfg.learners["piotr"].display_name == "Piotr"
     assert cfg.logs.dir.is_absolute()
 
 
@@ -170,7 +169,7 @@ def test_chats_entry_without_a_learner_raises(tmp_path):
     path = _write(
         tmp_path / "c.toml",
         MINIMAL_LLM + "[chats]\ngroup = 0\npiotrr = 5\n"
-        "[learners.piotr]\ndisplay_name='Piotr'\nanchor_time='21:00'\ntimezone='Europe/Warsaw'\n",
+        "[learners.piotr]\ndisplay_name='Piotr'\n",
     )
     with pytest.raises(ConfigError, match="no matching learner"):
         load_config(path, load_secrets=False)
@@ -182,30 +181,8 @@ def test_non_integer_chat_id_raises(tmp_path):
         load_config(path, load_secrets=False)
 
 
-def test_bad_anchor_time_raises(tmp_path):
-    path = _write(
-        tmp_path / "c.toml",
-        MINIMAL_LLM
-        + "[learners.ania]\ndisplay_name='Ania'\nanchor_time='7am'\ntimezone='Europe/Warsaw'\n",
-    )
-    with pytest.raises(ConfigError, match="anchor_time"):
-        load_config(path, load_secrets=False)
-
-
-def test_unknown_timezone_raises(tmp_path):
-    path = _write(
-        tmp_path / "c.toml",
-        MINIMAL_LLM
-        + "[learners.ania]\ndisplay_name='Ania'\nanchor_time='07:15'\ntimezone='Mars/Olympus'\n",
-    )
-    with pytest.raises(ConfigError, match="Unknown timezone"):
-        load_config(path, load_secrets=False)
-
-
 def test_missing_learner_key_raises(tmp_path):
-    path = _write(
-        tmp_path / "c.toml", MINIMAL_LLM + "[learners.ania]\ndisplay_name='Ania'\n"
-    )
+    path = _write(tmp_path / "c.toml", MINIMAL_LLM + "[learners.ania]\n")
     with pytest.raises(ConfigError, match="Missing \\[learners.ania\\] key"):
         load_config(path, load_secrets=False)
 

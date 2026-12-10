@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import sys
-from datetime import time as dt_time
 from pathlib import Path
 
 import pytest
@@ -61,18 +60,8 @@ def make_config(
         chats=ChatsConfig(group=group, dms={"ania": ania, "piotr": piotr}),
         models={"correction": "fake-model", "grading": "fake-grader"},
         learners={
-            "ania": LearnerConfig(
-                key="ania",
-                display_name="Ania",
-                anchor_time=dt_time(7, 15),
-                timezone="Europe/Warsaw",
-            ),
-            "piotr": LearnerConfig(
-                key="piotr",
-                display_name="Piotr",
-                anchor_time=dt_time(21, 0),
-                timezone="Europe/Warsaw",
-            ),
+            "ania": LearnerConfig(key="ania", display_name="Ania"),
+            "piotr": LearnerConfig(key="piotr", display_name="Piotr"),
         },
     )
 

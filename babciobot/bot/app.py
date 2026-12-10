@@ -16,6 +16,7 @@ from pathlib import Path
 from telegram import Update
 from telegram.ext import Application, ApplicationBuilder, CommandHandler, MessageHandler, filters
 
+from babciobot import db
 from babciobot.bot import handlers
 from babciobot.bot.logging_setup import configure_logging
 from babciobot.config import Config, get_bot_token, load_config
@@ -56,6 +57,23 @@ def build_application(
     return app
 
 
+def init_database(config: Config) -> Path:
+    """Create the SQLite schema if needed, before anything reads or writes it.
+
+    ``init_db`` is idempotent, so calling it on every boot is the intended use. Without it
+    a fresh install leaves ``/status`` reporting "file missing" forever.
+
+    Args:
+        config: Loaded config holding ``storage.db_path``.
+
+    Returns:
+        The resolved path to the database file.
+    """
+    db_path = db.init_db(config.storage.db_path)
+    log.info("database ready at %s (schema v%s)", db_path, db.SCHEMA_VERSION)
+    return db_path
+
+
 def log_startup_state(config: Config) -> None:
     """Log what the bot knows at boot — especially the not-configured-yet chat ids.
 
@@ -71,10 +89,9 @@ def log_startup_state(config: Config) -> None:
     )
     for key, learner in sorted(config.learners.items()):
         log.info(
-            "learner %s: anchor %s %s, DM id %s",
+            "learner %s (%s): DM id %s",
             key,
-            learner.anchor_time.strftime("%H:%M"),
-            learner.timezone,
+            learner.display_name,
             config.chats.dms.get(key) or "NOT CONFIGURED",
         )
     missing = config.chats.unconfigured()
@@ -110,6 +127,7 @@ def run(config_path: str | Path = "config.toml", *, console_logs: bool = True) -
     config = load_config(config_path)
     log_path = configure_logging(config, console=console_logs)
     log.info("logging to %s", log_path)
+    init_database(config)
     token = get_bot_token(config)
 
     log_startup_state(config)
@@ -124,4 +142,4 @@ def run(config_path: str | Path = "config.toml", *, console_logs: bool = True) -
     return 0
 
 
-__all__ = ["build_application", "log_startup_state", "run"]
+__all__ = ["build_application", "init_database", "log_startup_state", "run"]
