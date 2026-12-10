@@ -1,3 +1,5 @@
+# Example config. Copy to config.toml (gitignored) and put your real values there.
+# Never commit real names, chat ids or personal dates.
 # babciobot config — every changeable knob lives here, never in code (FYR-187).
 # Swap the base URL or any model with a one-line edit; no code change needed.
 

@@ -20,7 +20,7 @@ from babciobot.config import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-REPO_CONFIG = REPO_ROOT / "config.toml"
+REPO_CONFIG = REPO_ROOT / "config.example.toml"
 
 
 def _write(path: Path, text: str) -> Path:
@@ -45,6 +45,18 @@ def test_loads_real_config_toml():
 def test_missing_file_raises(tmp_path):
     with pytest.raises(ConfigError, match="not found"):
         load_config(tmp_path / "nope.toml", load_secrets=False)
+
+
+def test_missing_file_points_at_the_example(tmp_path):
+    """Real values live only in a local, gitignored config.toml; the error says how to make it."""
+    with pytest.raises(ConfigError, match="config.example.toml"):
+        load_config(tmp_path / "config.toml", load_secrets=False)
+
+
+def test_real_config_is_gitignored():
+    """config.toml holds names and chat ids, so git must never pick it up."""
+    ignore = (REPO_ROOT / ".gitignore").read_text().splitlines()
+    assert "/config.toml" in ignore
 
 
 def test_bad_toml_raises(tmp_path):

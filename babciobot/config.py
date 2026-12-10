@@ -396,7 +396,11 @@ def load_config(
     """
     config_path = Path(path).expanduser().resolve()
     if not config_path.exists():
-        raise ConfigError(f"Config file not found: {config_path}")
+        raise ConfigError(
+            f"Config file not found: {config_path}. Copy config.example.toml to "
+            "config.toml next to it and fill in your own values (config.toml is "
+            "gitignored: names and chat ids never go to the repo)."
+        )
     try:
         with config_path.open("rb") as fh:
             raw = tomllib.load(fh)

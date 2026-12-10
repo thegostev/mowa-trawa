@@ -1,19 +1,28 @@
-# babciobot
+# mowa-trawa
 
-Telegram bot coaching Ania and Piotr toward a Polish B1 certificate (TELC Język polski B1-B2 Dual). Built ticket by ticket; this snapshot has the LLM client
-layer (FYR-187), the repo/config skeleton (FYR-181), the long-polling Telegram app with
-echo + `/status` (FYR-183), the pedagogy-agnostic SQLite core schema (FYR-182), the
-per-learner session state machine and its card-loop seam (FYR-190), the verified golden
-set (FYR-193) and the model benchmark harness (FYR-194).
+A Telegram coach bot for learning Polish, with an LLM backend (Ollama Cloud).
 
-Repo home is `~/Projects/babciobot/` — outside the synced notes folder, because the `.env`
-next to it holds the bot token.
+The bot posts training material to a shared group chat. Learners then talk it
+through with the coach in private chats. Learning modes (flashcards, picture
+description, presentation practice, teach mode) are switched on in config and
+started by small entry-point scripts that an outside scheduler runs.
+
+Built so far: LLM client with a call log, config skeleton, long-polling Telegram app
+with echo + `/status`, SQLite core schema, a session state machine, a verified golden
+set of Polish corrections, and a model benchmark harness.
+
+## Config and privacy
+
+`config.example.toml` is the committed template with fake values. Copy it to
+`config.toml` (gitignored) and put real learner names, chat ids and dates there.
+Secrets (bot token, API keys) live in a `.env` file outside the repo. Nothing
+personal goes into git.
 
 ## Repo layout
 
 ```
 babciobot/
-├── config.toml            # EVERY changeable number lives here — see the knob table below
+├── config.example.toml    # template; copy to config.toml (gitignored). Every changeable number lives here — see the knob table below
 ├── .env.example           # names of the secrets; the real .env lives outside the repo
 ├── babciobot/
 │   ├── config.py          # TOML -> typed frozen dataclasses; secret resolution

@@ -8,6 +8,9 @@ __pycache__/
 # Secrets — never commit, never in the vault
 .env
 
+# Real config: learner names, chat ids, times. Only config.example.toml is committed.
+/config.toml
+
 # Runtime data (SQLite + rotating bot logs).
 #
 # Anchored to the repo root — `/data/`, not `data/`. The bare pattern matched at *any*
