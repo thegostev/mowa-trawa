@@ -86,7 +86,8 @@ through its "Run Shell Script" action. See
 In the Shortcut, add **Run Shell Script**, set Shell to `/bin/bash`, and paste one line:
 
 ```bash
-"$HOME/Projects/babciobot/bin/run-mode" template
+# absolute path to this clone's bin/run-mode (the wrapper finds the repo itself)
+"/Users/harald/Documents/Obsidian/Utvikling/1 - Code/MowaTrawa/mowa-trawa/bin/run-mode" template
 ```
 
 The wrapper finds the repo from its own path and activates `.venv`, so the line works from
