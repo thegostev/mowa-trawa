@@ -53,12 +53,13 @@ layers below it, never above or sideways unless listed:
 | `materials`, `delivery`, `llm`, `images`, `speech` | `core` only |
 | `core` | nothing in the package |
 
-No test enforces this yet.
+`tests/unit/test_layers.py` enforces it.
 
-**Exists today:** `babciobot/` has `bot/`, `db/`, `llm/`, `materials/`, plus `config.py`
+**Exists today:** `babciobot/` has `bot/`, `db/`, `llm/`, `materials/`, `coach/`,
+`modes/`, `cli/`, `images/`, plus `config.py`
 and `golden.py` at package root. `scripts/benchmark/` is the model benchmark (golden set
-+ telc rubric), `scripts/correct.py` a one-off correction CLI. `core/`, `delivery/`,
-`coach/`, `modes/`, `cli/`, `images/`, `speech/` and `prompts/` do not exist yet.
++ telc rubric), `scripts/correct.py` a one-off correction CLI. `core/`, `delivery/` and
+`speech/` do not exist yet; `prompts/` holds the coach persona (LAG-1172).
 `materials/` is the repository for training material and coaching talk; it replaced the
 retired `session/` package, which LAG-1168 removed.
 
