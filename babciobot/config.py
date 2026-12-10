@@ -21,6 +21,7 @@ from __future__ import annotations
 import os
 import tomllib
 from dataclasses import dataclass, field
+from datetime import date as dt_date
 from pathlib import Path
 from typing import cast
 
@@ -91,6 +92,13 @@ class LogConfig:
     level: str
     max_bytes: int
     backup_count: int
+
+
+@dataclass(frozen=True)
+class ExamConfig:
+    """The telc exam the learner is working toward; ``None`` means no countdown."""
+
+    date: dt_date | None = None
 
 
 @dataclass(frozen=True)
@@ -182,6 +190,7 @@ class Config:
     models: dict[str, str] = field(default_factory=dict)
     learners: dict[str, LearnerConfig] = field(default_factory=dict)
     images: ImagesConfig = field(default_factory=ImagesConfig)
+    exam: ExamConfig = field(default_factory=ExamConfig)
 
     def learner_for_chat(self, chat_id: int) -> LearnerConfig | None:
         """Return the learner whose DM this chat id is, or None (group/unknown)."""
@@ -402,6 +411,44 @@ def _parse_images(raw: dict[str, object]) -> ImagesConfig:
     return ImagesConfig(provider=provider, model=model, timeout_seconds=timeout_seconds)
 
 
+def _parse_exam_date(value: object) -> dt_date | None:
+    """Parse a strict ISO ``YYYY-MM-DD`` date; empty or absent means no exam date.
+
+    Raises:
+        ConfigError: if the value is not an exact ISO date.
+    """
+    if value is None or value == "":
+        return None
+    text = str(value)
+    try:
+        parsed = dt_date.fromisoformat(text)
+    except ValueError as exc:
+        raise ConfigError(
+            f"Bad exam date {text!r}: use ISO YYYY-MM-DD, e.g. \"2027-01-22\", "
+            "or leave it empty/absent."
+        ) from exc
+    if parsed.isoformat() != text:
+        raise ConfigError(
+            f"Bad exam date {text!r}: use strict ISO YYYY-MM-DD, e.g. \"2027-01-22\", "
+            "or leave it empty/absent."
+        )
+    return parsed
+
+
+def _parse_exam(raw: object) -> ExamConfig:
+    """Build ExamConfig from the optional ``[exam]`` table.
+
+    Raises:
+        ConfigError: if ``[exam]`` is not a table or its ``date`` is malformed.
+    """
+    if not isinstance(raw, dict):
+        raise ConfigError(
+            "[exam] must be a table with an optional date key, "
+            "e.g. [exam] / date = \"2027-01-22\"."
+        )
+    return ExamConfig(date=_parse_exam_date(raw.get("date")))
+
+
 def load_config(
     path: str | Path = "config.toml",
     *,
@@ -461,6 +508,7 @@ def load_config(
     learners = _parse_learners(raw.get("learners", {}))
     chats = _parse_chats(raw.get("chats", {}), learners)
     images = _parse_images(raw.get("images", {}))
+    exam = _parse_exam(raw.get("exam", {}))
 
     if load_secrets:
         _load_dotenv(secrets.env_path)
@@ -476,4 +524,5 @@ def load_config(
         models=models,
         learners=learners,
         images=images,
+        exam=exam,
     )

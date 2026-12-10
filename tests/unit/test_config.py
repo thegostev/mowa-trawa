@@ -287,3 +287,45 @@ def test_unknown_coach_language_raises(tmp_path):
 def test_real_config_learners_speak_ukrainian_by_default():
     cfg = load_config(REPO_CONFIG, load_secrets=False)
     assert {learner.coach_language for learner in cfg.learners.values()} == {"uk"}
+
+
+# ---------------------------------------------------------- exam date (LAG-1173)
+
+def test_exam_date_absent_means_none(tmp_path):
+    """A config without [exam] works exactly as before."""
+    path = _write(tmp_path / "c.toml", MINIMAL_LLM)
+    cfg = load_config(path, load_secrets=False)
+    assert cfg.exam.date is None
+
+
+def test_exam_date_empty_string_means_none(tmp_path):
+    path = _write(tmp_path / "c.toml", MINIMAL_LLM + "[exam]\ndate = \"\"\n")
+    cfg = load_config(path, load_secrets=False)
+    assert cfg.exam.date is None
+
+
+def test_exam_date_parses_strict_iso(tmp_path):
+    from datetime import date
+
+    path = _write(tmp_path / "c.toml", MINIMAL_LLM + "[exam]\ndate = \"2026-06-15\"\n")
+    cfg = load_config(path, load_secrets=False)
+    assert cfg.exam.date == date(2026, 6, 15)
+
+
+@pytest.mark.parametrize("bad", ["22.01.2027", "2027-1-22", "20270122", "2027-13-01", "tomorrow"])
+def test_exam_date_rejects_non_iso_values(tmp_path, bad):
+    path = _write(tmp_path / "c.toml", MINIMAL_LLM + f"[exam]\ndate = \"{bad}\"\n")
+    with pytest.raises(ConfigError, match="exam"):
+        load_config(path, load_secrets=False)
+
+
+def test_exam_section_must_be_a_table(tmp_path):
+    path = _write(tmp_path / "c.toml", "exam = \"2027-01-22\"\n" + MINIMAL_LLM)
+    with pytest.raises(ConfigError, match="\\[exam\\]"):
+        load_config(path, load_secrets=False)
+
+
+def test_real_config_example_leaves_exam_date_unset():
+    """The example must not carry the real date; that lives only in local config.toml."""
+    cfg = load_config(REPO_CONFIG, load_secrets=False)
+    assert cfg.exam.date is None
