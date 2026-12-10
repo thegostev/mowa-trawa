@@ -248,3 +248,42 @@ def test_real_config_has_a_default(tmp_config):
     """config.toml ships a default so a new job never hard-fails on first use."""
     cfg = load_config(REPO_CONFIG, load_secrets=False)
     assert cfg.models.get("default")
+
+
+# ---------------------------------------------------------- coach language (LAG-1172)
+
+def _learner_toml(extra: str = "") -> str:
+    return (
+        MINIMAL_LLM
+        + "[learners.ania]\ndisplay_name='Ania'\nanchor_time='07:15'\n"
+        + "timezone='Europe/Warsaw'\n"
+        + extra
+    )
+
+
+def test_coach_language_defaults_to_ukrainian(tmp_path):
+    """A learner with no coach_language gets Ukrainian, the product default."""
+    path = _write(tmp_path / "c.toml", _learner_toml())
+    cfg = load_config(path, load_secrets=False)
+    assert cfg.learners["ania"].coach_language == "uk"
+
+
+def test_coach_language_accepts_every_supported_code(tmp_path):
+    from babciobot.config import COACH_LANGUAGES
+
+    assert frozenset({"uk", "pl", "en", "ru"}) == COACH_LANGUAGES
+    for code in sorted(COACH_LANGUAGES):
+        path = _write(tmp_path / f"{code}.toml", _learner_toml(f"coach_language='{code}'\n"))
+        cfg = load_config(path, load_secrets=False)
+        assert cfg.learners["ania"].coach_language == code
+
+
+def test_unknown_coach_language_raises(tmp_path):
+    path = _write(tmp_path / "c.toml", _learner_toml("coach_language='de'\n"))
+    with pytest.raises(ConfigError, match="coach_language"):
+        load_config(path, load_secrets=False)
+
+
+def test_real_config_learners_speak_ukrainian_by_default():
+    cfg = load_config(REPO_CONFIG, load_secrets=False)
+    assert {learner.coach_language for learner in cfg.learners.values()} == {"uk"}

@@ -28,6 +28,11 @@ from typing import cast
 # "not captured yet" sentinel. Written out so grep finds every place that assumes it.
 UNSET_CHAT_ID = 0
 
+# Coach languages the product supports; the coach package keeps the same set and a test
+# guards against drift (config must not import coach — dependency direction).
+COACH_LANGUAGES = frozenset({"uk", "pl", "en", "ru"})
+DEFAULT_COACH_LANGUAGE = "uk"
+
 
 def _as_int(value: object) -> int:
     """Coerce a TOML scalar to int; TypeError/ValueError when it is not numeric."""
@@ -147,6 +152,7 @@ class LearnerConfig:
 
     key: str  # stable id used in [chats] and as the DB foreign key
     display_name: str
+    coach_language: str = DEFAULT_COACH_LANGUAGE  # code from COACH_LANGUAGES; default Ukrainian
 
 
 @dataclass(frozen=True)
@@ -328,7 +334,18 @@ def _parse_learners(raw: dict[str, object]) -> dict[str, LearnerConfig]:
             display_name = str(body["display_name"])
         except KeyError as exc:
             raise ConfigError(f"Missing [learners.{key}] key: {exc}") from exc
-        learners[str(key)] = LearnerConfig(key=str(key), display_name=display_name)
+        raw_language = str(body.get("coach_language", DEFAULT_COACH_LANGUAGE)).strip().lower()
+        if raw_language not in COACH_LANGUAGES:
+            supported = ", ".join(sorted(COACH_LANGUAGES))
+            raise ConfigError(
+                f"Bad coach_language {raw_language!r} for learner {key!r}: use one of "
+                f"{supported} (default {DEFAULT_COACH_LANGUAGE!r})."
+            )
+        learners[str(key)] = LearnerConfig(
+            key=str(key),
+            display_name=display_name,
+            coach_language=raw_language,
+        )
     return learners
 
 

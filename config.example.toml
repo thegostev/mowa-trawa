@@ -54,9 +54,12 @@ piotr = 0
 # Identity only. Modes run from an outside scheduler (ADR 0001), so the bot stores no
 # daily timing. The key is how config entries and chat ids find each learner.
 display_name = "Ania"
+# Language the coach explains in. Default "uk" (Ukrainian); also "pl", "en", "ru".
+coach_language = "uk"
 
 [learners.piotr]
 display_name = "Piotr"
+coach_language = "uk"  # default Ukrainian
 
 [logs]
 # Rotating log files — launchd (FYR-184) tails these; stdout alone is not enough for a
