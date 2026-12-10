@@ -111,6 +111,41 @@ def test_mark_posted_is_not_repeatable(repo):
     assert stored is not None and stored.group_message_id == 1
 
 
+def test_latest_posted_skips_created_and_failed_materials(repo):
+    created = repo.create(
+        mode="flashcards", content_json="{}", answer_key_json=None, now_iso="2026-12-10T08:00:00+00:00"
+    )
+    posted = repo.create(
+        mode="picture", content_json="{}", answer_key_json=None, now_iso="2026-12-10T09:00:00+00:00"
+    )
+    repo.mark_posted(posted.id, group_message_id=1, now_iso="2026-12-10T09:05:00+00:00")
+    repo.mark_failed(created.id)
+
+    assert repo.latest_posted() == repo.get(posted.id)
+    assert repo.latest_posted().posted_at == "2026-12-10T09:05:00+00:00"
+
+
+def test_latest_posted_returns_none_when_nothing_was_posted(repo):
+    repo.create(mode="flashcards", content_json="{}", answer_key_json=None, now_iso=utc_now_iso())
+    assert repo.latest_posted() is None
+
+
+def test_count_posted_since_counts_only_posted_materials_in_the_window(repo):
+    old = repo.create(mode="flashcards", content_json="{}", answer_key_json=None, now_iso="2026-12-01T08:00:00+00:00")
+    repo.mark_posted(old.id, group_message_id=1, now_iso="2026-12-01T08:05:00+00:00")
+    recent = repo.create(
+        mode="picture", content_json="{}", answer_key_json=None, now_iso="2026-12-09T08:00:00+00:00"
+    )
+    repo.mark_posted(recent.id, group_message_id=2, now_iso="2026-12-09T08:05:00+00:00")
+    never_posted = repo.create(
+        mode="picture", content_json="{}", answer_key_json=None, now_iso="2026-12-09T09:00:00+00:00"
+    )
+    repo.mark_failed(never_posted.id)
+
+    assert repo.count_posted_since("2026-12-03T00:00:00+00:00") == 1
+    assert repo.count_posted_since("2026-11-01T00:00:00+00:00") == 2
+
+
 def test_mark_failed_keeps_the_material_out_of_the_posted_state(repo):
     material = repo.create(mode="flashcards", content_json="{}", answer_key_json=None, now_iso=utc_now_iso())
     assert repo.mark_failed(material.id) is True

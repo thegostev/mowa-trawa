@@ -14,6 +14,7 @@ class TemplateMode:
     """
 
     name = "template"
+    produces_material = True
 
     def build(self, ctx: ModeContext) -> MaterialDraft:
         """Build a placeholder material stamped by the injected clock."""

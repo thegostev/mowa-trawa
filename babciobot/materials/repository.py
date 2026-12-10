@@ -79,6 +79,32 @@ class MaterialsRepository:
         ).fetchone()
         return Material.from_row(row) if row is not None else None
 
+    def latest_posted(self) -> Material | None:
+        """Return the most recently posted material, or None when none was posted.
+
+        Read-only: the heartbeat report uses this to say when the group last saw
+        training material.
+        """
+        row = self._conn.execute(
+            f"SELECT {_MATERIAL_COLUMNS} FROM materials WHERE status = ? "
+            "ORDER BY posted_at DESC, id DESC LIMIT 1",
+            (MaterialStatus.POSTED.value,),
+        ).fetchone()
+        return Material.from_row(row) if row is not None else None
+
+    def count_posted_since(self, since_iso: str) -> int:
+        """Count materials posted at or after an ISO8601 UTC timestamp.
+
+        Read-only: the heartbeat's "materials in the last 7 days" number. ``posted_at``
+        is stored in the same ISO8601 UTC format, so a string comparison is a time
+        comparison here.
+        """
+        row = self._conn.execute(
+            "SELECT COUNT(*) FROM materials WHERE status = ? AND posted_at >= ?",
+            (MaterialStatus.POSTED.value, since_iso),
+        ).fetchone()
+        return int(row[0])
+
     def mark_posted(self, material_id: int, *, group_message_id: int, now_iso: str) -> bool:
         """Move a ``created`` material to ``posted`` with its Telegram message id.
 

@@ -9,6 +9,7 @@ from babciobot.modes.base import (
     ModeContext,
     Poster,
     PrintPoster,
+    ReportDraft,
     SystemClock,
     Talk,
     UnknownModeError,
@@ -18,17 +19,21 @@ from babciobot.modes.base import (
     register,
     timestamp,
 )
+from babciobot.modes.heartbeat.mode import HeartbeatMode
 from babciobot.modes.template.mode import TemplateMode
 
 register(TemplateMode())
+register(HeartbeatMode())
 
 __all__ = [
+    "HeartbeatMode",
     "MaterialDraft",
     "MaterialStore",
     "Mode",
     "ModeContext",
     "Poster",
     "PrintPoster",
+    "ReportDraft",
     "SystemClock",
     "Talk",
     "TemplateMode",

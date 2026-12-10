@@ -3,7 +3,9 @@
 A mode is one learning activity (flashcards, picture, presentation, template) started by
 an outside scheduler; see ``docs/adr/0001-modes-run-from-an-outside-scheduler.md``. This
 module deliberately imports nothing above ``config``: modes build material, the runner in
-``babciobot.cli.run_mode`` owns storing, posting and exit codes.
+``babciobot.cli.run_mode`` owns storing, posting and exit codes. A mode that produces no
+training material (the heartbeat) sets ``produces_material = False`` and returns a
+:class:`ReportDraft`, which the runner posts without storing a row.
 
 Two stand-ins keep the entry point working before the real layers land:
 
@@ -52,6 +54,17 @@ class MaterialDraft:
     answer_key: str | None = None
 
 
+@dataclass(frozen=True)
+class ReportDraft:
+    """One run's short group message for a mode that produces no training material.
+
+    The heartbeat is the first such mode (CONTEXT.md): it reports liveness instead of
+    material, so the runner posts this text and stores nothing.
+    """
+
+    text: str
+
+
 class Talk(Protocol):
     """A coaching talk as far as a mode needs it: which material it belongs to."""
 
@@ -68,12 +81,18 @@ class ModeContext:
 
 
 class Mode(Protocol):
-    """One learning activity. ``build`` is pure; the runner performs all side effects."""
+    """One learning activity. ``build`` is pure; the runner performs all side effects.
+
+    ``produces_material`` lets the runner pick the one path without naming a mode: most
+    modes return a :class:`MaterialDraft` (stored, then posted with its id); a mode that
+    sets it to False returns a :class:`ReportDraft` (posted as-is, nothing stored).
+    """
 
     name: str
+    produces_material: bool
 
-    def build(self, ctx: ModeContext) -> MaterialDraft:
-        """Produce one training material for this run. Must not send anything."""
+    def build(self, ctx: ModeContext) -> MaterialDraft | ReportDraft:
+        """Produce this run's material or report. Must not send anything."""
 
     def on_reply(self, talk: Talk, text: str) -> str | None:
         """Handle a learner's message in a coaching talk, or return None to defer."""
@@ -90,10 +109,13 @@ class MaterialStore(Protocol):
 
 
 class Poster(Protocol):
-    """Delivery: one material, plus the short notice a failed run tries to send."""
+    """Delivery: one material, a report, plus the short notice a failed run tries to send."""
 
     def post(self, material: MaterialDraft, material_id: int) -> None:
         """Send the material to the group."""
+
+    def post_report(self, report: ReportDraft) -> None:
+        """Send a mode's short report to the group (no material, no Discuss button)."""
 
     def post_error(self, message: str) -> None:
         """Send a short failure line to the group, where possible."""
@@ -146,6 +168,10 @@ class PrintPoster:
     def post_error(self, message: str) -> None:
         """Print the failure line the real poster will send to the group."""
         print(f"[{timestamp()}] GROUP ALERT {message}", flush=True)
+
+    def post_report(self, report: ReportDraft) -> None:
+        """Print the report the real poster will send to the group."""
+        print(f"[{timestamp()}] GROUP REPORT {report.text}", flush=True)
 
 
 class UnknownModeError(LookupError):

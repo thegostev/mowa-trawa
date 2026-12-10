@@ -1,9 +1,11 @@
 """Run one mode once and exit — the stable command Apple Shortcuts calls.
 
-The runner is the only place a run has side effects, and every mode takes the same path
+The runner is the only place a run has side effects. Material modes take one path
 (AGENTS.md): load config -> exit 0 if disabled -> build -> store -> post -> mark posted.
-Exit codes are part of the contract: 0 for success *and* for a mode switched off in
-config, 1 for any failure. ``--dry-run`` builds and previews without storing or sending.
+A mode with ``produces_material = False`` (heartbeat) instead builds a short report and
+posts it, storing nothing and attaching no Discuss button. Exit codes are part of the
+contract either way: 0 for success *and* for a mode switched off in config, 1 for any
+failure. ``--dry-run`` builds and previews without storing or sending.
 
 See ``docs/adr/0001-modes-run-from-an-outside-scheduler.md`` for why scheduling lives
 outside this process.
@@ -23,10 +25,12 @@ from babciobot.db.schema import init_db
 from babciobot.modes import get_mode
 from babciobot.modes.base import (
     Clock,
+    MaterialDraft,
     MaterialStore,
     ModeContext,
     Poster,
     PrintPoster,
+    ReportDraft,
     SystemClock,
     VolatileMaterialStore,
     timestamp,
@@ -83,6 +87,32 @@ def _notify_failure(poster: Poster, mode_name: str, exc: BaseException) -> None:
         LOG.exception("could not deliver the failure notice for mode %s", mode_name)
 
 
+def _run_report(
+    mode_name: str,
+    result: MaterialDraft | ReportDraft,
+    poster: Poster,
+    *,
+    dry_run: bool,
+) -> int:
+    """Post a report-mode run's message; store nothing and attach no Discuss button.
+
+    Raises:
+        TypeError: if a mode that claims to produce no material returned one.
+    """
+    if not isinstance(result, ReportDraft):
+        raise TypeError(
+            f"mode {mode_name!r} produces no material but build returned "
+            f"{type(result).__name__}"
+        )
+    if dry_run:
+        _say(f"dry-run: mode={mode_name} would post report: {result.text}")
+        return 0
+    poster.post_report(result)
+    LOG.info("mode %s posted report", mode_name)
+    _say(f"mode={mode_name} posted report")
+    return 0
+
+
 def run(
     mode_name: str,
     config: Config,
@@ -120,7 +150,17 @@ def run(
         init_db(config.storage.db_path)
 
         ctx = ModeContext(config=config, clock=active_clock, repo_root=config.repo_root)
-        material = mode.build(ctx)
+        result = mode.build(ctx)
+
+        if not getattr(mode, "produces_material", True):
+            return _run_report(mode_name, result, active_poster, dry_run=dry_run)
+
+        if not isinstance(result, MaterialDraft):
+            raise TypeError(
+                f"mode {mode_name!r} produces material but build returned "
+                f"{type(result).__name__}"
+            )
+        material = result
 
         if dry_run:
             _say(f"dry-run: mode={mode_name} would post: {material.text}")

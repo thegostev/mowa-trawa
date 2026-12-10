@@ -92,3 +92,9 @@ timeout_seconds = 60
 enabled = true
 # Mode-specific knobs go here (word counts, decks, ...); the runner passes the whole
 # table to the mode unchanged, so a new knob needs no change in babciobot/config.py.
+
+[modes.heartbeat]
+# Weekly liveness post to the shared group (LAG-370). Produces no training material:
+# it posts a short report with materials posted in the last 7 days and the last post
+# time (UTC), so a dead bot is noticed within days. Schedule it once a week.
+enabled = true

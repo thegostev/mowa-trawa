@@ -101,7 +101,13 @@ Run it by hand the same way:
 bin/run-mode template              # one real run; exit 0 = success, non-zero = failure
 bin/run-mode template --dry-run    # build and print; stores and sends nothing
 bin/run-mode template --config /path/to/config.toml
+bin/run-mode heartbeat             # weekly liveness post; stores no material
 ```
+
+For the heartbeat (LAG-370), add a second Shortcut with the same line but `heartbeat`,
+scheduled once a week (e.g. Monday 09:00). It posts a short status line to the group with
+the number of materials posted in the last 7 days and the last post time (both in UTC), so
+a silent bot is noticed within days. It stores no material and has no Discuss button.
 
 Exit codes are the contract: **0** for a successful run *and* for a mode with
 `enabled = false` in `[modes.<name>]` (it logs `disabled` and does nothing), **1** for any
