@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import json
 import time
-from typing import Any, Optional, TypeVar
+from typing import Any, TypeVar
 
 import openai
 from pydantic import BaseModel, ValidationError
@@ -62,16 +62,13 @@ def _strip_fences(text: str) -> str:
     s = text.strip()
     if s.startswith("```"):
         first_nl = s.find("\n")
-        if first_nl != -1:
-            s = s[first_nl + 1 :]
-        else:
-            s = s[3:]
+        s = s[first_nl + 1 :] if first_nl != -1 else s[3:]
         if s.endswith("```"):
             s = s[: -3]
     return s.strip()
 
 
-def _usage_tokens(usage: Any) -> tuple[Optional[int], Optional[int], Optional[int]]:
+def _usage_tokens(usage: Any) -> tuple[int | None, int | None, int | None]:
     """Pull token counts from an OpenAI usage object, tolerating ``None``."""
     if usage is None:
         return None, None, None
@@ -108,9 +105,9 @@ class LLMClient:
         self,
         config: Config,
         *,
-        api_key: Optional[str] = None,
+        api_key: str | None = None,
         client: Any = None,
-        log: Optional[LlmCallsLog] = None,
+        log: LlmCallsLog | None = None,
     ) -> None:
         self.config = config
         self.max_retries = config.llm.max_retries
@@ -133,7 +130,7 @@ class LLMClient:
         job: str,
         messages: list[dict[str, str]],
         *,
-        model: Optional[str] = None,
+        model: str | None = None,
     ) -> str:
         """Run a completion for ``job`` and return the raw text content."""
         return self._complete(job, messages, model=model, parse=lambda c: c)
@@ -144,7 +141,7 @@ class LLMClient:
         messages: list[dict[str, str]],
         schema_model: type[T],
         *,
-        model: Optional[str] = None,
+        model: str | None = None,
     ) -> T:
         """Run a completion for ``job`` and return a validated ``schema_model`` instance.
 
@@ -161,7 +158,7 @@ class LLMClient:
 
         return self._complete(job, full_messages, model=model, parse=parse)
 
-    def _resolve_model(self, job: str, model: Optional[str]) -> str:
+    def _resolve_model(self, job: str, model: str | None) -> str:
         if model is not None:
             return model
         try:
@@ -174,7 +171,7 @@ class LLMClient:
         job: str,
         messages: list[dict[str, str]],
         *,
-        model: Optional[str],
+        model: str | None,
         parse: Any,
     ) -> Any:
         model_id = self._resolve_model(job, model)
@@ -216,7 +213,6 @@ class LLMClient:
                 raise LlmClientError(f"{model_id}: {exc}") from exc
 
             # Transport succeeded — extract content + tokens.
-            latency_ms = int((time.monotonic() - start) * 1000)
             content = resp.choices[0].message.content
             p_tok, c_tok, t_tok = _usage_tokens(resp.usage)
 
@@ -267,11 +263,11 @@ class LLMClient:
         start: float,
         *,
         status: str,
-        error: Optional[str] = None,
-        response_preview: Optional[str] = None,
-        prompt_tokens: Optional[int] = None,
-        completion_tokens: Optional[int] = None,
-        total_tokens: Optional[int] = None,
+        error: str | None = None,
+        response_preview: str | None = None,
+        prompt_tokens: int | None = None,
+        completion_tokens: int | None = None,
+        total_tokens: int | None = None,
     ) -> None:
         latency_ms = int((time.monotonic() - start) * 1000)
         self._log.log_call(

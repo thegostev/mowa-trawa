@@ -15,8 +15,8 @@ Two rules shape this module:
 
 from __future__ import annotations
 
-from scripts.correct import SYSTEM_PROMPT as CORRECTION_SYSTEM_PROMPT
 from scripts.benchmark.rubric import WritingTask, load_criteria_text
+from scripts.correct import SYSTEM_PROMPT as CORRECTION_SYSTEM_PROMPT
 
 __all__ = [
     "CORRECTION_SYSTEM_PROMPT",

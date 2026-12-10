@@ -19,7 +19,7 @@ Two properties matter more than the SQL itself:
 from __future__ import annotations
 
 import sqlite3
-from typing import Optional, Sequence
+from collections.abc import Sequence
 
 from babciobot.session.state import Session, SessionState
 
@@ -47,14 +47,14 @@ class SessionRepository:
 
     # --- reads --------------------------------------------------------------------
 
-    def get(self, session_id: int) -> Optional[Session]:
+    def get(self, session_id: int) -> Session | None:
         """Return one session by id, or ``None`` if there is no such row."""
         row = self._conn.execute(
             f"SELECT {_COLUMNS} FROM sessions WHERE id = ?", (session_id,)
         ).fetchone()
         return Session.from_row(row) if row is not None else None
 
-    def find(self, learner_id: int, scheduled_for: str) -> Optional[Session]:
+    def find(self, learner_id: int, scheduled_for: str) -> Session | None:
         """Return the session for one learner's anchor occurrence, or ``None``.
 
         Args:
@@ -68,7 +68,7 @@ class SessionRepository:
         return Session.from_row(row) if row is not None else None
 
     def in_state(
-        self, state: SessionState, *, learner_id: Optional[int] = None
+        self, state: SessionState, *, learner_id: int | None = None
     ) -> list[Session]:
         """Return every session in one state, oldest occurrence first.
 
@@ -193,7 +193,7 @@ class SessionRepository:
         expected: SessionState,
         target: SessionState,
         now_iso: str,
-        close_reason: Optional[str] = None,
+        close_reason: str | None = None,
     ) -> bool:
         """Move a session between states, but only if it is still in ``expected``.
 

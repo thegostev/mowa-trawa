@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 # Run as `python scripts/correct.py` without installing: put repo root on sys.path.
@@ -66,7 +66,7 @@ def main() -> int:
         client.close()
 
     used_model = args.model or config.models.get(args.job, "?")
-    ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    ts = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     print(f"[{ts}] job={args.job} model={used_model}")
     print(f"  input       : {sentence}")
     print(f"  corrected   : {result.corrected}")

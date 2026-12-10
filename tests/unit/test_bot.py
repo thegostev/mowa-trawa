@@ -8,7 +8,7 @@ the handlers actually touch, which is the point of keeping the handlers thin.
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -19,7 +19,6 @@ from babciobot.bot.app import build_application, log_startup_state
 from babciobot.bot.logging_setup import configure_logging
 from babciobot.bot.status import check_database, collect_status, next_anchor
 from babciobot.config import LearnerConfig
-
 from tests.unit.conftest import make_config
 
 PRIVATE = "private"
@@ -57,7 +56,7 @@ def make_context(config: Any, started_at: datetime | None = None) -> Any:
     """Build a fake CallbackContext exposing only ``application.bot_data``."""
     bot_data = {
         handlers.CONFIG_KEY: config,
-        handlers.STARTED_AT_KEY: started_at or datetime.now(tz=timezone.utc),
+        handlers.STARTED_AT_KEY: started_at or datetime.now(tz=UTC),
     }
     return SimpleNamespace(application=SimpleNamespace(bot_data=bot_data), error=None)
 
@@ -244,7 +243,7 @@ async def test_status_with_chat_ids_reports_them(configured_config):
 
 
 def test_status_report_fields(configured_config):
-    started = datetime(2026, 8, 13, 6, 0, tzinfo=timezone.utc)
+    started = datetime(2026, 8, 13, 6, 0, tzinfo=UTC)
     now = started + timedelta(days=1, hours=2, minutes=3, seconds=4)
     report = collect_status(configured_config, started_at=started, now=now)
     assert report.uptime == timedelta(days=1, hours=2, minutes=3, seconds=4)
@@ -266,7 +265,7 @@ def test_status_reports_a_reachable_database(tmp_path):
 
     ok, detail = check_database(config.storage.db_path)
     assert ok and "1 tables" in detail
-    report = collect_status(config, started_at=datetime.now(tz=timezone.utc))
+    report = collect_status(config, started_at=datetime.now(tz=UTC))
     assert report.db_ok
     assert "database: ok" in report.as_text()
 
@@ -290,7 +289,7 @@ async def test_bootstrap_status_does_not_leak_paths_or_model_ids(tmp_config):
 
 def test_configured_status_still_shows_the_operational_detail(configured_config):
     """The redaction is bootstrap-only; once the allowlist is live the report is full."""
-    text = collect_status(configured_config, started_at=datetime.now(tz=timezone.utc)).as_text()
+    text = collect_status(configured_config, started_at=datetime.now(tz=UTC)).as_text()
     assert str(configured_config.storage.db_path) in text
     assert str(configured_config.logs.dir) in text
     assert "correction=fake-model" in text
@@ -324,9 +323,9 @@ def test_check_database_does_not_create_the_file(tmp_path):
     "now_utc,expected_local",
     [
         # 04:00 UTC on 13 Aug is 06:00 Warsaw — today's 07:15 is still ahead.
-        (datetime(2026, 8, 13, 4, 0, tzinfo=timezone.utc), "2026-08-13 07:15"),
+        (datetime(2026, 8, 13, 4, 0, tzinfo=UTC), "2026-08-13 07:15"),
         # 09:00 UTC is 11:00 Warsaw — 07:15 has passed, so tomorrow.
-        (datetime(2026, 8, 13, 9, 0, tzinfo=timezone.utc), "2026-08-14 07:15"),
+        (datetime(2026, 8, 13, 9, 0, tzinfo=UTC), "2026-08-14 07:15"),
     ],
 )
 def test_next_anchor_uses_the_learners_timezone(now_utc, expected_local):

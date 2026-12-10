@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 # Bumped only when the DDL below changes in a way an existing database cannot satisfy by
@@ -214,7 +214,7 @@ def utc_now_iso() -> str:
     Every ``*_at`` column in this schema stores this format, matching the convention
     :mod:`babciobot.llm.logging` established for ``llm_calls``.
     """
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def connect(path: str | Path) -> sqlite3.Connection:

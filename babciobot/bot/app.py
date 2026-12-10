@@ -10,7 +10,7 @@ network or an event loop.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from telegram import Update
@@ -46,7 +46,7 @@ def build_application(
         .build()
     )
     app.bot_data[handlers.CONFIG_KEY] = config
-    app.bot_data[handlers.STARTED_AT_KEY] = started_at or datetime.now(tz=timezone.utc)
+    app.bot_data[handlers.STARTED_AT_KEY] = started_at or datetime.now(tz=UTC)
 
     app.add_handler(CommandHandler("start", handlers.start_command))
     app.add_handler(CommandHandler("status", handlers.status_command))

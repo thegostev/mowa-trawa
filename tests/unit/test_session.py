@@ -11,20 +11,21 @@ No test sleeps. Every timeout is exercised by moving a :class:`ManualClock`.
 
 from __future__ import annotations
 
+import dataclasses
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from babciobot.db import connect, init_db
 from babciobot.session import (
     LEGAL_TRANSITIONS,
+    PLACEHOLDER_TEXT,
     TERMINAL_STATES,
     Delivery,
     IllegalTransitionError,
     InstantFormatError,
     ManualClock,
-    PLACEHOLDER_TEXT,
     PlaceholderSeam,
     ReplyOutcome,
     Session,
@@ -39,7 +40,7 @@ from babciobot.session import (
     to_iso,
 )
 
-ANCHOR = datetime(2026, 8, 14, 5, 15, tzinfo=timezone.utc)  # Ania's 07:15 local, in UTC
+ANCHOR = datetime(2026, 8, 14, 5, 15, tzinfo=UTC)  # Ania's 07:15 local, in UTC
 POLICY = TimeoutPolicy(reply_timeout=timedelta(minutes=45), missed_after=timedelta(minutes=30))
 
 
@@ -654,7 +655,7 @@ def test_nothing_is_cached_between_calls(machine):
     machine.record_reply(session.id)
     assert session.reply_count == 0  # the old snapshot is stale, and visibly so
     assert machine.get(session.id).reply_count == 1
-    with pytest.raises(Exception):
+    with pytest.raises(dataclasses.FrozenInstanceError):
         session.reply_count = 5  # frozen dataclass
 
 
@@ -814,4 +815,4 @@ def test_reply_text_is_never_stored_by_the_lifecycle(machine, conn):
     session = _opened(machine)
     machine.record_reply(session.id)
     row = conn.execute("SELECT * FROM sessions WHERE id = ?", (session.id,)).fetchone()
-    assert all("dzień dobry" != value for value in tuple(row))
+    assert all(value != "dzień dobry" for value in tuple(row))

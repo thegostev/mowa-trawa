@@ -28,9 +28,9 @@ produced a valid answer is a CALL_FAILURE.
 from __future__ import annotations
 
 import statistics
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Iterable, Sequence
 
 from scripts.benchmark import weights as W
 from scripts.benchmark.golden import GoldenRecord, normalise
@@ -355,7 +355,10 @@ def check_agreement(grade: RubricGrade, sample: RatedSample) -> AgreementResult:
         The agreement result.
     """
     scores = grade.criterion_scores()
-    deltas = {k: scores[k] - sample.scores[k] for k in CRITERION_KEYS}
+    human = sample.scores
+    if human is None:
+        raise ValueError(f"sample {sample.id!r} has no human scores to compare against")
+    deltas = {k: scores[k] - human[k] for k in CRITERION_KEYS}
     over = sum(d for d in deltas.values() if d > 0)
     under = -sum(d for d in deltas.values() if d < 0)
     model_band = band_for_total(sum(scores.values()))

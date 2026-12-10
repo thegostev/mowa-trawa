@@ -28,9 +28,9 @@ silence" a test that runs in a millisecond.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Optional, Sequence
 
 from babciobot.session.clock import Clock, SystemClock, normalise_instant, to_iso
 from babciobot.session.repository import SessionRepository
@@ -81,8 +81,8 @@ class SessionMachine:
         self,
         repository: SessionRepository,
         *,
-        clock: Optional[Clock] = None,
-        policy: Optional[TimeoutPolicy] = None,
+        clock: Clock | None = None,
+        policy: TimeoutPolicy | None = None,
     ) -> None:
         """Args:
         repository: Data access over ``sessions``.
@@ -301,11 +301,11 @@ class SessionMachine:
 
     # --- queries: the surface restart catch-up (FYR-191) reads ---------------------
 
-    def get(self, session_id: int) -> Optional[Session]:
+    def get(self, session_id: int) -> Session | None:
         """Return one session, or ``None``. State after a restart is read, never replayed."""
         return self._repo.get(session_id)
 
-    def find(self, learner_id: int, scheduled_for: str | datetime) -> Optional[Session]:
+    def find(self, learner_id: int, scheduled_for: str | datetime) -> Session | None:
         """Return the session for one learner's anchor occurrence, or ``None``.
 
         The instant is normalised the same way :meth:`schedule` normalises it, so a lookup
@@ -409,7 +409,7 @@ class SessionMachine:
         return session
 
     def _transition(
-        self, session_id: int, target: SessionState, reason: Optional[str] = None
+        self, session_id: int, target: SessionState, reason: str | None = None
     ) -> Session:
         """Move a session to ``target``, idempotently, or raise.
 

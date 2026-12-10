@@ -11,9 +11,8 @@ EXISTS`` statements for one table would diverge silently rather than fail loudly
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Optional
 
 from babciobot.db.schema import CREATE_LLM_CALLS_SQL, connect
 
@@ -45,17 +44,17 @@ class LlmCallsLog:
         model: str,
         attempt: int,
         status: str,
-        prompt_tokens: Optional[int],
-        completion_tokens: Optional[int],
-        total_tokens: Optional[int],
-        latency_ms: Optional[int],
-        error: Optional[str] = None,
-        response_preview: Optional[str] = None,
+        prompt_tokens: int | None,
+        completion_tokens: int | None,
+        total_tokens: int | None,
+        latency_ms: int | None,
+        error: str | None = None,
+        response_preview: str | None = None,
     ) -> int:
         """Insert one attempt row. Returns the row id."""
         if response_preview is not None:
             response_preview = response_preview[:PREVIEW_LEN]
-        created_at = datetime.now(timezone.utc).isoformat()
+        created_at = datetime.now(UTC).isoformat()
         cur = self._conn.execute(
             """
             INSERT INTO llm_calls
@@ -71,7 +70,10 @@ class LlmCallsLog:
             ),
         )
         self._conn.commit()
-        return int(cur.lastrowid)
+        rowid = cur.lastrowid
+        if rowid is None:
+            raise sqlite3.IntegrityError("llm_calls insert returned no rowid")
+        return rowid
 
     def recent(self, limit: int = 10) -> list[sqlite3.Row]:
         """Return the most recent rows (newest first) for inspection."""
@@ -88,7 +90,7 @@ class LlmCallsLog:
     def close(self) -> None:
         self._conn.close()
 
-    def __enter__(self) -> "LlmCallsLog":
+    def __enter__(self) -> LlmCallsLog:
         return self
 
     def __exit__(self, *exc: object) -> None:

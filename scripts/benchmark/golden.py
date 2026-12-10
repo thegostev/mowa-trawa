@@ -16,9 +16,10 @@ from __future__ import annotations
 import json
 import unicodedata
 import warnings
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 #: Fields every golden record must carry (FYR-193 spec).
 REQUIRED_FIELDS = ("id", "input", "corrected", "error_type")

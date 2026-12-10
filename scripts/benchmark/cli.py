@@ -19,7 +19,6 @@ if str(REPO_ROOT) not in sys.path:
 
 from babciobot.config import ConfigError, load_config
 from babciobot.llm.client import LLMClient
-
 from scripts.benchmark import runner
 from scripts.benchmark.golden import GoldenSetError
 from scripts.benchmark.report import analyse, write_report

@@ -21,10 +21,11 @@ that hit an Ollama Cloud session cap halfway still renders — labelled partial.
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterable, Sequence
+from typing import Any
 
 from pydantic import ValidationError
 
@@ -196,7 +197,7 @@ def analyse(
     correction_scores = []
     for model, entries in by_model_correction.items():
         outcomes = [o for o, _ in entries]
-        latencies = [l for _, l in entries if l is not None]
+        latencies = [lat for _, lat in entries if lat is not None]
         pending = sum(1 for o in outcomes if o is Outcome.WRONG_FIX)
         correction_scores.append(
             score_correction(
@@ -237,7 +238,7 @@ def analyse(
 def to_summary_dict(analysis: Analysis) -> dict[str, Any]:
     """Machine-readable summary, written next to the markdown."""
     return {
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "run_ids": analysis.run_ids,
         "grading_mode": analysis.grading_mode,
         "weights": {
@@ -309,7 +310,7 @@ def render_markdown(analysis: Analysis, *, title: str = "FYR-194 model benchmark
     Returns:
         Markdown text.
     """
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    now = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
     lines: list[str] = [
         f"# {title}",
         "",
@@ -382,16 +383,16 @@ def render_markdown(analysis: Analysis, *, title: str = "FYR-194 model benchmark
     ]
     if not analysis.grading_scores:
         lines.append("| — | *(no grading results in this file)* | | | | | | | | | |")
-    for rank_i, s in enumerate(analysis.grading_scores, start=1):
-        agreement = "n/a" if s.agreement_quality is None else _fmt(s.agreement_quality)
+    for rank_i, g in enumerate(analysis.grading_scores, start=1):
+        agreement = "n/a" if g.agreement_quality is None else _fmt(g.agreement_quality)
         violations = (
-            ", ".join(f"{k}×{v}" for k, v in sorted(s.violations.items())) if s.violations else "0"
+            ", ".join(f"{k}×{v}" for k, v in sorted(g.violations.items())) if g.violations else "0"
         )
         lines.append(
-            f"| {rank_i} | `{s.model}` | **{_fmt(s.final_score)}** | {_fmt(s.adherence_quality)} | "
-            f"{agreement} | {violations} | {s.band_mismatches} | "
-            f"+{s.overscore_points}/-{s.underscore_points} | {s.n_call_failures} | "
-            f"{s.latency_p50_seconds:.1f}s | -{_fmt(s.latency_deduction)} |"
+            f"| {rank_i} | `{g.model}` | **{_fmt(g.final_score)}** | {_fmt(g.adherence_quality)} | "
+            f"{agreement} | {violations} | {g.band_mismatches} | "
+            f"+{g.overscore_points}/-{g.underscore_points} | {g.n_call_failures} | "
+            f"{g.latency_p50_seconds:.1f}s | -{_fmt(g.latency_deduction)} |"
         )
     lines += [
         "",

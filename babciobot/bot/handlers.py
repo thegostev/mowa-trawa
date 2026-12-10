@@ -22,7 +22,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from functools import lru_cache
 from typing import Any
 
@@ -154,7 +154,7 @@ def _config_of(context: ContextTypes.DEFAULT_TYPE) -> Config:
 def _started_at(context: ContextTypes.DEFAULT_TYPE) -> datetime:
     """Return the process start time stashed in ``bot_data``."""
     return context.application.bot_data.get(
-        STARTED_AT_KEY, datetime.now(tz=timezone.utc)
+        STARTED_AT_KEY, datetime.now(tz=UTC)
     )
 
 
@@ -203,7 +203,10 @@ async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     # long polling for every chat. Off the event loop it goes.
     report = await asyncio.to_thread(collect_status, config, started_at=_started_at(context))
     log.info("status requested chat_id=%s db_ok=%s", chat_id, report.db_ok)
-    await update.effective_message.reply_text(report.as_text(current_chat_id=chat_id))
+    message = update.effective_message
+    if message is None:
+        return
+    await message.reply_text(report.as_text(current_chat_id=chat_id))
 
 
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -220,12 +223,13 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     learner = config.learner_for_chat(chat_id)
     who = learner.display_name if learner else "nieznany rozmówca"
     log.info("start received chat_id=%s learner=%s", chat_id, who)
-    await update.effective_message.reply_text(
-        "Cześć! Tu Babcia (@{username}).\n"
-        "Chat id: {chat_id}\n"
-        "Na razie tylko echo i /status — sesje przyjdą wkrótce (T-07).".format(
-            username=config.telegram.bot_username, chat_id=chat_id
-        )
+    message = update.effective_message
+    if message is None:
+        return
+    await message.reply_text(
+        f"Cześć! Tu Babcia (@{config.telegram.bot_username}).\n"
+        f"Chat id: {chat_id}\n"
+        "Na razie tylko echo i /status — sesje przyjdą wkrótce (T-07)."
     )
 
 
@@ -237,6 +241,8 @@ async def echo_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         return
     chat_id, chat_type = gated
     message = update.effective_message
+    if message is None:
+        return
     text = (getattr(message, "text", None) or "").strip()
     reply = compose_echo(
         text,

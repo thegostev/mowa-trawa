@@ -12,7 +12,7 @@ with a UTC offset — because ``sessions`` compares instants as strings.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
 
@@ -27,8 +27,8 @@ def to_iso(moment: datetime) -> str:
         ISO8601 with a ``+00:00`` offset.
     """
     if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=timezone.utc)
-    return moment.astimezone(timezone.utc).isoformat()
+        moment = moment.replace(tzinfo=UTC)
+    return moment.astimezone(UTC).isoformat()
 
 
 class InstantFormatError(ValueError):
@@ -86,7 +86,7 @@ class SystemClock:
 
     def now(self) -> datetime:
         """Return the current instant from the operating system, in UTC."""
-        return datetime.now(timezone.utc)
+        return datetime.now(UTC)
 
 
 class ManualClock:
@@ -100,7 +100,7 @@ class ManualClock:
         """Args:
         start: The instant the clock reads initially. Naive values are treated as UTC.
         """
-        self._now = start if start.tzinfo else start.replace(tzinfo=timezone.utc)
+        self._now = start if start.tzinfo else start.replace(tzinfo=UTC)
 
     def now(self) -> datetime:
         """Return the instant this clock is currently parked on."""
@@ -118,5 +118,5 @@ class ManualClock:
 
     def set(self, moment: datetime) -> datetime:
         """Park the clock on an absolute instant and return it."""
-        self._now = moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+        self._now = moment if moment.tzinfo else moment.replace(tzinfo=UTC)
         return self._now

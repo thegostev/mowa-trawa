@@ -24,11 +24,22 @@ import tomllib
 from dataclasses import dataclass, field
 from datetime import time as dt_time
 from pathlib import Path
+from typing import cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 # Chat ids are Telegram integers (negative for groups); 0 is never valid, so it is the
 # "not captured yet" sentinel. Written out so grep finds every place that assumes it.
 UNSET_CHAT_ID = 0
+
+
+def _as_int(value: object) -> int:
+    """Coerce a TOML scalar to int; TypeError/ValueError when it is not numeric."""
+    return int(cast("int | str", value))
+
+
+def _as_float(value: object) -> float:
+    """Coerce a TOML scalar to float; TypeError/ValueError when it is not numeric."""
+    return float(cast("int | float | str", value))
 
 
 class ConfigError(Exception):
@@ -269,8 +280,8 @@ def _parse_telegram(raw: dict[str, object]) -> TelegramConfig:
         return TelegramConfig(
             token_env_var=str(raw.get("token_env_var", "TELEGRAM_BOT_TOKEN")),
             bot_username=str(raw.get("bot_username", "babciobot")).lstrip("@"),
-            poll_interval_seconds=float(raw.get("poll_interval_seconds", 1.0)),
-            poll_timeout_seconds=int(raw.get("poll_timeout_seconds", 30)),
+            poll_interval_seconds=_as_float(raw.get("poll_interval_seconds", 1.0)),
+            poll_timeout_seconds=_as_int(raw.get("poll_timeout_seconds", 30)),
             drop_pending_updates=bool(raw.get("drop_pending_updates", True)),
         )
     except (TypeError, ValueError) as exc:
@@ -290,8 +301,8 @@ def _parse_logs(raw: dict[str, object], repo_root: Path) -> LogConfig:
         return LogConfig(
             dir=log_dir,
             level=str(raw.get("level", "INFO")).upper(),
-            max_bytes=int(raw.get("max_bytes", 1_000_000)),
-            backup_count=int(raw.get("backup_count", 5)),
+            max_bytes=_as_int(raw.get("max_bytes", 1_000_000)),
+            backup_count=_as_int(raw.get("backup_count", 5)),
         )
     except (TypeError, ValueError) as exc:
         raise ConfigError(f"Bad [logs] value: {exc}") from exc
@@ -359,7 +370,7 @@ def _parse_chats(
     """
     def _as_id(name: str, value: object) -> int:
         try:
-            return int(value)  # type: ignore[arg-type]
+            return _as_int(value)
         except (TypeError, ValueError) as exc:
             raise ConfigError(
                 f"Bad chat id for {name!r}: {value!r} is not an integer. Chat ids are "

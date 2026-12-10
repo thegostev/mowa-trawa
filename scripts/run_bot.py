@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 # Run as `python scripts/run_bot.py` without installing: put repo root on sys.path.
@@ -50,7 +50,7 @@ def main() -> int:
             configure_logging(config, console=not args.quiet)
             log_startup_state(config)
             get_bot_token(config)  # raises with instructions if the token is missing
-            print(collect_status(config, started_at=datetime.now(tz=timezone.utc)).as_text())
+            print(collect_status(config, started_at=datetime.now(tz=UTC)).as_text())
             print("\nconfig OK, token resolved — ready to run without --check.")
             return 0
         return run(args.config, console_logs=not args.quiet)

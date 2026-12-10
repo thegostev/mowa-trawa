@@ -14,7 +14,6 @@ send the message, confirm the send — stays visible at the call site instead of
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
 
 from babciobot.session.machine import SessionMachine
 from babciobot.session.seam import Delivery, ReplyOutcome, SessionSeam
@@ -113,7 +112,7 @@ class SessionRunner:
         session = self._machine.record_reply(session_id)
         outcome = await self._seam.on_reply(session, text)
         if outcome.close:
-            reason: Optional[str] = outcome.close_reason
+            reason: str | None = outcome.close_reason
             session = (
                 self._machine.complete(session_id, reason)
                 if reason

@@ -20,10 +20,10 @@ no-op is how a session ends up in a state nobody intended and nobody notices.
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import timedelta
 from enum import Enum
-from typing import Mapping, Optional
 
 
 class SessionState(str, Enum):
@@ -170,17 +170,17 @@ class Session:
     learner_id: int
     scheduled_for: str
     state: SessionState
-    opened_at: Optional[str]
-    delivered_at: Optional[str]
-    last_activity_at: Optional[str]
-    closed_at: Optional[str]
-    close_reason: Optional[str]
+    opened_at: str | None
+    delivered_at: str | None
+    last_activity_at: str | None
+    closed_at: str | None
+    close_reason: str | None
     reply_count: int
     created_at: str
     updated_at: str
 
     @classmethod
-    def from_row(cls, row: sqlite3.Row) -> "Session":
+    def from_row(cls, row: sqlite3.Row) -> Session:
         """Build a snapshot from a ``SELECT * FROM sessions`` row."""
         return cls(
             id=int(row["id"]),
@@ -212,7 +212,7 @@ class Session:
         """
         return self.state is SessionState.OPEN and self.delivered_at is None
 
-    def activity_since(self) -> Optional[str]:
+    def activity_since(self) -> str | None:
         """Return the timestamp the inactivity timeout is measured from.
 
         The most recent evidence that something happened: the last reply, else the

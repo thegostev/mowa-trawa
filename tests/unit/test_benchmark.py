@@ -16,10 +16,10 @@ from typing import Any
 
 import pytest
 
-from babciobot.llm.logging import LlmCallsLog
 from babciobot.llm.client import LLMClient
-
-from scripts.benchmark import report, runner, weights as W
+from babciobot.llm.logging import LlmCallsLog
+from scripts.benchmark import report, runner
+from scripts.benchmark import weights as W
 from scripts.benchmark.golden import (
     GoldenRecord,
     GoldenSetError,
@@ -110,7 +110,7 @@ def _grade_payload(
                 "band": "B1" if 2 <= score <= 3 else ("B2" if score >= 4 else "A2"),
                 "justification": "uzasadnienie",
             }
-            for key, score in zip(keys, scores)
+            for key, score in zip(keys, scores, strict=False)
         },
         "total_points": computed if total is None else total,
         "overall_band": band_for_total(computed) if band is None else band,
@@ -180,9 +180,11 @@ def test_a_file_of_only_unscoreable_records_still_fails(tmp_path):
         json.dumps({"id": "x", "input": "A.", "corrected": "A.", "error_type": "rekcja"}) + "\n",
         encoding="utf-8",
     )
-    with pytest.warns(SuspectRecordWarning):
-        with pytest.raises(GoldenSetError, match="every record was skipped"):
-            load_golden_set(path)
+    with (
+        pytest.warns(SuspectRecordWarning),
+        pytest.raises(GoldenSetError, match="every record was skipped"),
+    ):
+        load_golden_set(path)
 
 
 def test_duplicate_ids_rejected(tmp_path):

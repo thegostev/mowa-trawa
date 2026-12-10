@@ -23,15 +23,15 @@ import json
 import time
 import tomllib
 import uuid
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable, Iterator, Sequence
+from typing import Any
 
 from babciobot.config import Config
 from babciobot.llm.client import LLMClient, LlmClientError
 from babciobot.llm.schemas import Correction
-
 from scripts.benchmark.golden import GoldenRecord, load_golden_set
 from scripts.benchmark.prompts import build_correction_messages, build_grading_messages
 from scripts.benchmark.rubric import (
@@ -368,7 +368,7 @@ def _result_row(
     return {
         "schema_version": SCHEMA_VERSION,
         "run_id": plan.run_id,
-        "recorded_at": datetime.now(timezone.utc).isoformat(),
+        "recorded_at": datetime.now(UTC).isoformat(),
         "task": item.task,
         "model": item.model,
         "item_id": item.item_id,
