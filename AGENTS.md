@@ -86,8 +86,8 @@ load config → exit 0 if disabled → `build` → store (gets `material_id`) �
 (the Discuss button needs the id) → mark posted → exit code.
 
 Replies in a coaching talk: `bot/` routes the learner's message to `coach.reply()`.
-Open question: how `coach.reply()` and the mode's `on_reply` split the work (who answers
-when `on_reply` returns `None`). Decide in an issue before building `coach/`.
+Open question (LAG-1180): how `coach.reply()` and the mode's `on_reply` split the work
+(who answers when `on_reply` returns `None`). Settle it before building `coach/`.
 
 LLM, ImageProvider, Transcriber, Telegram sender and Clock sit behind `Protocol`s, each
 with a fake. Fakes live in `tests/unit/conftest.py` today; move them to `tests/fakes.py`

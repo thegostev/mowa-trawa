@@ -27,8 +27,9 @@ conversation.
 
 **Coaching talk** (`talk`) - the private conversation tied to one training material.
 Replaces the old word "session". A talk has turns. The learner opens it with the Discuss
-button. Open question: when a new mode run posts, does an open talk close, and which talk
-gets a plain DM message? Decide in an issue before building `coach/`.
+button; a plain DM with no Discuss goes to the latest material (LAG-1169). Open question
+(LAG-1180): after Discuss on material X, a new run posts Y - does the next plain DM go to
+X or Y?
 
 **Mode** - a learning activity with its own script, config section and folder under
 `babciobot/modes/`. Planned: flashcards, picture (describe a generated scene),
