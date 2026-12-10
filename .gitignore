@@ -32,3 +32,6 @@ __pycache__/
 
 # OS
 .DS_Store
+
+# Agent worktrees (parallel runs)
+/.claude/
