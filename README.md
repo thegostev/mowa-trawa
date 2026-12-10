@@ -35,14 +35,15 @@ babciobot/
 │   ├── session/           # per-learner session lifecycle + the card-loop seam (FYR-190)
 │   └── llm/               # LLM client, llm_calls log, per-job schemas (FYR-187)
 ├── scripts/
-│   ├── run_bot.py         # run the bot (one command; launchd calls this — FYR-184)
+│   ├── run_bot.py         # run the bot (one command; launchd calls this — LAG-261)
 │   ├── correct.py         # Polish correction smoke test (FYR-187)
 │   └── benchmark/         # model benchmark: correction + telc grading (FYR-194)
 │       └── data/          # committed telc rubric, prompts, model list, provenance
+├── packaging/launchd/     # plist template for the long-running bot (LAG-261)
 ├── data/
 │   └── golden/            # the verified golden set (FYR-193) — committed source data
 ├── logs/                  # rotating bot logs (gitignored)
-├── docs/                  # core-schema.md, session-state-machine.md
+├── docs/                  # core-schema.md, session-state-machine.md, launchd-service.md
 └── tests/unit/            # offline tests: no network, no token, Telegram mocked
 ```
 
@@ -106,18 +107,37 @@ chat you asked from (and a loud line if none are configured yet); each learner's
 with its explicit timezone and the next firing; whether the SQLite database is reachable and
 how many tables it has; the model ids currently in use; the log file path.
 
-## How to update and restart (5 lines)
+## Running as a launchd service (LAG-261)
+
+The long-running bot is kept alive by a launchd **LaunchAgent**: it starts at login (and
+at boot when the Mac auto-logs in), restarts after a crash, and logs to files. Mode runs
+are **not** scheduled here — Apple Shortcuts starts them (ADR 0001). Full procedure,
+logs and troubleshooting: `docs/launchd-service.md`.
+
+One-time install (Alex; stop any hand-run bot first — Telegram allows only one poller per
+token):
+
+```bash
+mkdir -p logs ~/Library/LaunchAgents
+make service-plist > ~/Library/LaunchAgents/com.babciobot.bot.plist
+plutil -lint ~/Library/LaunchAgents/com.babciobot.bot.plist   # "...: OK"
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.babciobot.bot.plist
+make service-status
+```
+
+Update and restart (edit → restart → verify):
 
 ```bash
 cd ~/Projects/babciobot                                   # 1. go to the repo
 git pull && .venv/bin/pip install -e ".[dev]"             # 2. get the code (skip pip if no dep change)
 $EDITOR config.toml && .venv/bin/python -m pytest tests/unit -q   # 3. edit knobs, prove nothing broke
-launchctl kickstart -k gui/$(id -u)/com.babciobot.bot     # 4. restart the service  [PENDING FYR-184]
-tail -f logs/babciobot.log                                # 5. watch it come back, then /status in Telegram
+launchctl kickstart -k gui/$(id -u)/com.babciobot.bot     # 4. kill + restart the service
+tail -f logs/babciobot.log                                # 5. watch startup, then /status in Telegram
 ```
 
-Line 4 needs the launchd plist from **FYR-184**; until it lands, restart by hand:
-`Ctrl-C` the running process and `.venv/bin/python scripts/run_bot.py &`.
+`/status` reports uptime and start time, so a reset uptime is the proof the restart
+happened. Crash restarts come from `KeepAlive` plus a 30 s `ThrottleInterval`. Logs:
+`logs/babciobot.log` (rotating) plus launchd's `logs/launchd.{out,err}.log`.
 
 ## Sessions — the state machine under the daily anchor (FYR-190)
 
@@ -180,5 +200,6 @@ carried over wrong.
 - **Secrets**: `~/Projects/babciobot/.env` (chmod 600, gitignored, never in the vault).
 - **Logs**: `logs/babciobot.log`, rotating (gitignored).
 
-> Still to come: the scheduler and per-learner session state (T-07 / FYR-189, FYR-190),
-> and the launchd service that starts the bot on boot and restarts it on crash (FYR-184).
+> Still to come: the scheduler and per-learner session state (T-07 / FYR-189, FYR-190).
+> The launchd service that starts the bot on boot and restarts it on crash (LAG-261) is
+> documented in `docs/launchd-service.md`.

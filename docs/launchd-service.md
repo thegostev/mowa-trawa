@@ -1,0 +1,106 @@
+# launchd service — keep the bot alive (LAG-261)
+
+The long-running Telegram bot (`scripts/run_bot.py`) runs under launchd on the Mac
+mini: it starts when the job is loaded, restarts after a crash, and writes logs to
+`logs/`. This page covers that process only. **Mode runs are not scheduled here** —
+Apple Shortcuts starts them (ADR 0001, LAG-1167).
+
+Files:
+
+- `packaging/launchd/com.babciobot.bot.plist.template` — the plist, with
+  `__REPO_ROOT__` where launchd needs absolute paths (it expands neither `~` nor
+  environment variables).
+- `scripts/render_launchd_plist.py` — substitutes this checkout's absolute paths and
+  prints the plist. Print-only unless `--output` is given; `--dry-run` supports the
+  write path.
+- `make service-plist`, `make service-status`, `make service-install-help`,
+  `make service-restart-help` — print or inspect, never install or start.
+
+The plist holds no secrets. The bot token and API keys are resolved at run time from the
+file named by `[secrets] env_path` in `config.toml` (the `.env` file), exactly as they
+are when the bot is run by hand.
+
+## One-time install — Alex only
+
+Stop any bot started by hand first: **Telegram allows one long-poller per token**, so a
+manual copy and the service would fight over `getUpdates`. Then:
+
+```bash
+cd "/path/to/mowa-trawa"                       # the real checkout, absolute path
+mkdir -p logs ~/Library/LaunchAgents
+
+# If an earlier install exists, unload it first (ignore "no such process"):
+launchctl bootout gui/$(id -u)/com.babciobot.bot 2>/dev/null || true
+
+make service-plist > ~/Library/LaunchAgents/com.babciobot.bot.plist
+plutil -lint ~/Library/LaunchAgents/com.babciobot.bot.plist   # must print "...: OK"
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.babciobot.bot.plist
+
+make service-status                            # launchd's view: state, pid, last exit
+tail -n 30 logs/babciobot.log                  # "starting @babciobot — long-polling ..."
+```
+
+`make service-install-help` prints these commands without running them.
+
+## Update / restart (edit → restart → verify)
+
+```bash
+cd "/path/to/mowa-trawa"
+git pull
+.venv/bin/pip install -e ".[dev]"                                    # only if deps changed
+launchctl kickstart -k gui/$(id -u)/com.babciobot.bot                # kill + immediate restart
+make service-status                                                  # new pid, state = running
+tail -f logs/babciobot.log                                           # startup lines, no traceback
+```
+
+Then send `/status` in the Telegram group. It reports uptime and start time; after a real
+restart both reset, which is the end-to-end proof the procedure worked.
+
+To prove a config edit reaches the bot, change a value that startup logs: set
+`[telegram] poll_timeout_seconds = 60` in `config.toml`, `kickstart -k`, and look for
+`timeout=60s` in the next `starting @...` line. Revert afterwards.
+
+## Logs
+
+| File | Owner | Rotation |
+| --- | --- | --- |
+| `logs/babciobot.log` | the bot (`logging_setup.py`) | 1 MB × 5, from `[logs]` |
+| `logs/launchd.out.log` | launchd | none — early stdout only |
+| `logs/launchd.err.log` | launchd | none — tracebacks and startup failures |
+
+The rotating file is the one to read for normal operation. The launchd files catch what
+happened before logging was configured and the Python traceback after a crash. They are
+not rotated; truncate them by hand if they grow (`: > logs/launchd.out.log`). launchd's
+own view of the job:
+
+```bash
+log show --predicate 'eventMessage CONTAINS "com.babciobot.bot"' --last 10m
+```
+
+## Boot and crash behaviour
+
+- `RunAtLoad` starts the job when it is bootstrapped and whenever the user logs in.
+- The plist is a **LaunchAgent** in the `gui` domain, so "comes back after a reboot"
+  means the Mac must auto-login the user; on the login screen (or a FileVault unlock
+  screen) no agent runs. Enable automatic login on the Mac mini, or log in after the
+  reboot. A boot-time LaunchDaemon would need `UserName` and `/Library/LaunchDaemons`
+  and is deliberately out of scope here.
+- `KeepAlive` = `{SuccessfulExit: false}` plus `ThrottleInterval` 30: a crash (non-zero
+  exit) restarts after at most 30 seconds; a clean exit stays stopped.
+- To stop it on purpose, unload the job — `launchctl stop` alone would let KeepAlive
+  restart it: `launchctl bootout gui/$(id -u)/com.babciobot.bot`.
+
+## Verified statically, still to test live
+
+Offline (CI, this repo): the template parses, the rendered plist passes `plutil -lint`,
+the `ProgramArguments` point at `.venv/bin/python scripts/run_bot.py --config
+config.toml`, and the log paths sit under `logs/` (see
+`tests/unit/test_launchd_plist.py`).
+
+Only Alex can test these, once, on the Mac mini:
+
+1. `bootstrap` → `make service-status` shows `state = running`, and `/status` answers in
+   the group with a fresh uptime.
+2. `kickstart -k` → pid changes, `/status` uptime resets, no traceback in the logs.
+3. Reboot the Mac → the bot answers `/status` again without anyone starting it.
+4. Kill the process (`kill <pid>`) → launchd restarts it within ~30 s.

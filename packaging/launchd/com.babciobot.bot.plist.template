@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Template for the babciobot launchd service (LAG-261).
+  launchd does not expand ~ or environment variables in a plist, so the checkout path
+  is a placeholder. Render it with `make service-plist` (or
+  scripts/render_launchd_plist.py) — never edit the installed copy by hand.
+  No secrets live here: the bot token and API keys are resolved from the file named by
+  [secrets] env_path in config.toml (.env), not from this dictionary.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.babciobot.bot</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>__REPO_ROOT__/.venv/bin/python</string>
+        <string>__REPO_ROOT__/scripts/run_bot.py</string>
+        <string>--config</string>
+        <string>__REPO_ROOT__/config.toml</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>__REPO_ROOT__</string>
+
+    <!-- Start as soon as the job is loaded, including at login (and at boot when
+         the Mac auto-logs in). -->
+    <key>RunAtLoad</key>
+    <true/>
+
+    <!-- Restart after a crash (non-zero exit); a clean exit stays stopped.
+         ThrottleInterval keeps a crash loop from spinning faster than every 30s. -->
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
+    <key>ThrottleInterval</key>
+    <integer>30</integer>
+
+    <!-- launchd owns these two files and never rotates them: they catch early startup
+         output and tracebacks. The bot's real log is logs/babciobot.log (rotating).
+         logs/ must exist before the job is bootstrapped. -->
+    <key>StandardOutPath</key>
+    <string>__REPO_ROOT__/logs/launchd.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>__REPO_ROOT__/logs/launchd.err.log</string>
+
+    <!-- launchd starts the process with a minimal environment. The absolute paths above
+         mean PATH is only for child processes. Secrets never belong in this dictionary. -->
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+        <key>LANG</key>
+        <string>en_US.UTF-8</string>
+        <key>PYTHONUNBUFFERED</key>
+        <string>1</string>
+    </dict>
+
+    <key>ProcessType</key>
+    <string>Background</string>
+</dict>
+</plist>
