@@ -150,6 +150,19 @@ class LearnerConfig:
 
 
 @dataclass(frozen=True)
+class ImagesConfig:
+    """Image-generation settings — provider switch, model id, request timeout (LAG-1176).
+
+    ``provider`` selects the implementation in :mod:`babciobot.images.registry`; a local
+    Ollama image model can be added later without touching the callers.
+    """
+
+    provider: str = "gemini"
+    model: str = "gemini-3.1-flash-image"
+    timeout_seconds: float = 60.0  # generation usually takes 5-15 s
+
+
+@dataclass(frozen=True)
 class Config:
     """Resolved config — all knobs from ``config.toml`` plus the repo root."""
 
@@ -162,6 +175,7 @@ class Config:
     chats: ChatsConfig
     models: dict[str, str] = field(default_factory=dict)
     learners: dict[str, LearnerConfig] = field(default_factory=dict)
+    images: ImagesConfig = field(default_factory=ImagesConfig)
 
     def learner_for_chat(self, chat_id: int) -> LearnerConfig | None:
         """Return the learner whose DM this chat id is, or None (group/unknown)."""
@@ -350,6 +364,27 @@ def _parse_chats(
     return ChatsConfig(group=group, dms=dms)
 
 
+def _parse_images(raw: dict[str, object]) -> ImagesConfig:
+    """Build ImagesConfig from the ``[images]`` table; defaults when values are absent.
+
+    Raises:
+        ConfigError: if a value is present but not coercible or empty.
+    """
+    provider = str(raw.get("provider", ImagesConfig.provider)).strip().lower()
+    model = str(raw.get("model", ImagesConfig.model)).strip()
+    if not provider:
+        raise ConfigError("[images] provider must not be empty. Use \"gemini\".")
+    if not model:
+        raise ConfigError("[images] model must not be empty. Use \"gemini-3.1-flash-image\".")
+    try:
+        timeout_seconds = _as_float(raw.get("timeout_seconds", ImagesConfig.timeout_seconds))
+    except (TypeError, ValueError) as exc:
+        raise ConfigError(f"Bad [images] value: {exc}") from exc
+    if timeout_seconds <= 0:
+        raise ConfigError("[images] timeout_seconds must be positive.")
+    return ImagesConfig(provider=provider, model=model, timeout_seconds=timeout_seconds)
+
+
 def load_config(
     path: str | Path = "config.toml",
     *,
@@ -408,6 +443,7 @@ def load_config(
     logs = _parse_logs(raw.get("logs", {}), repo_root)
     learners = _parse_learners(raw.get("learners", {}))
     chats = _parse_chats(raw.get("chats", {}), learners)
+    images = _parse_images(raw.get("images", {}))
 
     if load_secrets:
         _load_dotenv(secrets.env_path)
@@ -422,4 +458,5 @@ def load_config(
         chats=chats,
         models=models,
         learners=learners,
+        images=images,
     )

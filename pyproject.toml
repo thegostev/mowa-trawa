@@ -8,6 +8,7 @@ version = "0.0.1"
 description = "Telegram bot coaching toward a Polish B1 certificate"
 requires-python = ">=3.12"
 dependencies = [
+    "google-genai>=1.0",
     "openai>=1.50",
     "pydantic>=2",
     "python-telegram-bot[job-queue]>=22.8",
