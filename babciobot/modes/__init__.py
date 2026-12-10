@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from babciobot.modes.base import (
-    Material,
+    MaterialDraft,
     MaterialStore,
     Mode,
     ModeContext,
@@ -23,7 +23,7 @@ from babciobot.modes.template.mode import TemplateMode
 register(TemplateMode())
 
 __all__ = [
-    "Material",
+    "MaterialDraft",
     "MaterialStore",
     "Mode",
     "ModeContext",

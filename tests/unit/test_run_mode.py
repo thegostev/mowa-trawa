@@ -10,7 +10,7 @@ from typing import Any
 
 from babciobot.cli import run_mode
 from babciobot.config import ModeConfig
-from babciobot.modes.base import Material
+from babciobot.modes.base import MaterialDraft
 
 MINIMAL_CONFIG = """
 [llm]
@@ -36,10 +36,10 @@ class FixedClock:
 class FakeStore:
     """A material store that records the runner's calls in order."""
 
-    saved: list[Material] = field(default_factory=list)
+    saved: list[MaterialDraft] = field(default_factory=list)
     marked: list[int] = field(default_factory=list)
 
-    def save(self, material: Material) -> int:
+    def save(self, material: MaterialDraft) -> int:
         """Record the material and return its id."""
         self.saved.append(material)
         return len(self.saved)
@@ -53,11 +53,11 @@ class FakePoster:
     """A poster that records posts and failure notices, optionally failing."""
 
     def __init__(self, *, fail_post: bool = False) -> None:
-        self.posts: list[tuple[Material, int]] = []
+        self.posts: list[tuple[MaterialDraft, int]] = []
         self.errors: list[str] = []
         self._fail_post = fail_post
 
-    def post(self, material: Material, material_id: int) -> None:
+    def post(self, material: MaterialDraft, material_id: int) -> None:
         """Record a successful post, or raise if configured to fail."""
         if self._fail_post:
             raise RuntimeError("telegram is down")
@@ -73,7 +73,7 @@ class BrokenMode:
 
     name = "broken"
 
-    def build(self, ctx: Any) -> Material:
+    def build(self, ctx: Any) -> MaterialDraft:
         """Fail before producing material."""
         raise RuntimeError("build exploded")
 

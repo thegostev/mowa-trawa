@@ -25,6 +25,9 @@ value, not a database column.
 flashcards, a picture plus scene prompt, a presentation topic. Has an id. Never a
 conversation.
 
+**Material draft** (`MaterialDraft`) - what a mode's `build` returns before storage: the
+mode name, the text and the answer key. Stored, it becomes a training material with an id.
+
 **Coaching talk** (`talk`) - the private conversation tied to one training material.
 Replaces the old word "session". A talk has turns. The learner opens it with the Discuss
 button; a plain DM with no Discuss goes to the latest material (LAG-1169). Open question

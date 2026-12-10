@@ -98,7 +98,7 @@ def run(
         mode_name: Registered mode to run, e.g. ``"template"``.
         config: Loaded config; ``[modes.<name>]`` decides whether the run happens.
         dry_run: Build and print the material, but store and send nothing.
-        store: Material repository; defaults to the in-process placeholder.
+        store: where the draft is persisted; defaults to the in-process placeholder.
         poster: Delivery seam; defaults to the print placeholder (never Telegram).
         clock: Injectable clock; defaults to the system clock.
 

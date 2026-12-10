@@ -12,7 +12,7 @@ import pytest
 from babciobot.config import ConfigError, load_config
 from babciobot.modes import available_modes, get_mode
 from babciobot.modes.base import (
-    Material,
+    MaterialDraft,
     ModeContext,
     UnknownModeError,
     VolatileMaterialStore,
@@ -62,18 +62,18 @@ def test_unknown_mode_lists_available_names() -> None:
 
 
 def test_template_build_returns_material_using_the_context_clock(tmp_config: Any) -> None:
-    """build() takes config + clock from ModeContext and returns a Material."""
+    """build() takes config + clock from ModeContext and returns a MaterialDraft."""
     clock = FixedClock(datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC))
     ctx = ModeContext(config=tmp_config, clock=clock, repo_root=tmp_config.repo_root)
     material = get_mode("template").build(ctx)
-    assert isinstance(material, Material)
+    assert isinstance(material, MaterialDraft)
     assert material.mode == "template"
     assert "2026-01-02" in material.text
 
 
 def test_material_is_frozen() -> None:
     """Domain data crosses module boundaries as frozen dataclasses, never dicts."""
-    material = Material(mode="template", text="x")
+    material = MaterialDraft(mode="template", text="x")
     with pytest.raises(dataclasses.FrozenInstanceError):
         material.text = "y"  # type: ignore[misc]
 
@@ -110,7 +110,7 @@ def test_example_config_enables_template() -> None:
 def test_volatile_store_assigns_increasing_ids_and_marks_posted() -> None:
     """The placeholder store behaves enough like a repository to exercise the runner."""
     store = VolatileMaterialStore()
-    material = Material(mode="template", text="x")
+    material = MaterialDraft(mode="template", text="x")
     first = store.save(material)
     second = store.save(material)
     assert (first, second) == (1, 2)

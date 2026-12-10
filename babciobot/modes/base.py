@@ -7,7 +7,7 @@ module deliberately imports nothing above ``config``: modes build material, the 
 
 Two stand-ins keep the entry point working before the real layers land:
 
-* :class:`Material` is the minimal material shape. When ``babciobot.materials.Material``
+* :class:`MaterialDraft` is the minimal material shape. When ``babciobot.materials.MaterialDraft``
   arrives (LAG-1168), import that type here instead and keep the field names aligned.
 * :class:`VolatileMaterialStore` and :class:`PrintPoster` are in-process placeholders.
   ``babciobot.materials`` supplies the repository and ``babciobot.delivery`` the real
@@ -40,10 +40,10 @@ class SystemClock:
 
 
 @dataclass(frozen=True)
-class Material:
+class MaterialDraft:
     """One run's training material, in the minimal shape the runner needs.
 
-    This is the stand-in for ``babciobot.materials.Material`` (LAG-1168): keep ``mode``,
+    This is the stand-in for ``babciobot.materials.MaterialDraft`` (LAG-1168): keep ``mode``,
     ``text`` and ``answer_key`` when the real dataclass lands, or map them one-for-one.
     """
 
@@ -72,7 +72,7 @@ class Mode(Protocol):
 
     name: str
 
-    def build(self, ctx: ModeContext) -> Material:
+    def build(self, ctx: ModeContext) -> MaterialDraft:
         """Produce one training material for this run. Must not send anything."""
 
     def on_reply(self, talk: Talk, text: str) -> str | None:
@@ -82,7 +82,7 @@ class Mode(Protocol):
 class MaterialStore(Protocol):
     """Where a run's material is persisted before delivery."""
 
-    def save(self, material: Material) -> int:
+    def save(self, material: MaterialDraft) -> int:
         """Persist the material and return its id (the Discuss button needs it)."""
 
     def mark_posted(self, material_id: int) -> None:
@@ -92,7 +92,7 @@ class MaterialStore(Protocol):
 class Poster(Protocol):
     """Delivery: one material, plus the short notice a failed run tries to send."""
 
-    def post(self, material: Material, material_id: int) -> None:
+    def post(self, material: MaterialDraft, material_id: int) -> None:
         """Send the material to the group."""
 
     def post_error(self, message: str) -> None:
@@ -108,10 +108,10 @@ class VolatileMaterialStore:
     """In-process placeholder repository; replaced by ``babciobot.materials`` (LAG-1168)."""
 
     def __init__(self) -> None:
-        self._materials: dict[int, Material] = {}
+        self._materials: dict[int, MaterialDraft] = {}
         self._posted: set[int] = set()
 
-    def save(self, material: Material) -> int:
+    def save(self, material: MaterialDraft) -> int:
         """Store the material in memory and return the next numeric id."""
         material_id = len(self._materials) + 1
         self._materials[material_id] = material
@@ -135,7 +135,7 @@ class VolatileMaterialStore:
 class PrintPoster:
     """In-process placeholder delivery; never touches Telegram."""
 
-    def post(self, material: Material, material_id: int) -> None:
+    def post(self, material: MaterialDraft, material_id: int) -> None:
         """Print the material the real poster will send once delivery lands."""
         print(
             f"[{timestamp()}] post material_id={material_id} mode={material.mode}: "

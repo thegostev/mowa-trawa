@@ -81,7 +81,7 @@ retired `session/` package, which LAG-1168 removed.
 
 ## Modes
 
-Each mode is a folder: `mode.py` with `name`, `build(ctx) -> Material` (pure, no sending)
+Each mode is a folder: `mode.py` with `name`, `build(ctx) -> MaterialDraft` (pure, no sending)
 and `on_reply(talk, text) -> str | None`; a `[modes.<name>]` config section; a
 `tests/unit/modes/test_<name>.py` with fake clients. Mode runs start from an outside
 scheduler (ADR 0001). `cli/run_mode.py` does the side effects the same way for every mode:
