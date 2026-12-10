@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Pre-commit gate: run `make check` before every commit.
+# Installed by `make setup` (git config core.hooksPath .githooks).
+set -euo pipefail
+
+root="$(git rev-parse --show-toplevel)"
+cd "$root"
+
+if [ ! -f Makefile ]; then
+    echo "pre-commit: no Makefile at $root; cannot run make check." >&2
+    exit 1
+fi
+
+if [ ! -x .venv/bin/python ]; then
+    echo "pre-commit: .venv is missing. Run 'make setup' first." >&2
+    exit 1
+fi
+
+echo "pre-commit: running make check..."
+if ! make check; then
+    echo >&2
+    echo "pre-commit: make check failed. Fix the errors above and commit again." >&2
+    echo "pre-commit: do NOT use --no-verify to skip this gate." >&2
+    exit 1
+fi

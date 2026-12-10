@@ -22,3 +22,10 @@ live:
 setup:
 	/opt/homebrew/bin/python3.12 -m venv .venv
 	.venv/bin/pip install -e ".[dev]"
+	git config core.hooksPath .githooks
+
+# Install the committed git hooks only (no venv work).
+hooks:
+	git config core.hooksPath .githooks
+
+.PHONY: hooks

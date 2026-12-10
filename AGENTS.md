@@ -19,7 +19,9 @@ make live                                     # needs OLLAMA_API_KEY + network
 .venv/bin/python scripts/run_bot.py --check   # validate config + token
 ```
 
-`make check` must pass before every commit. Never commit with `--no-verify`.
+`make check` must pass before every commit. Never commit with `--no-verify`: a committed
+pre-commit hook (`.githooks/pre-commit`) runs `make check`, and `make setup` installs it
+via `git config core.hooksPath .githooks`.
 Commits: conventional style (`feat(scope): ...`, `fix:`, `docs:`, `chore:`), one concern
 per commit. Branch `main`, remote on GitHub.
 
