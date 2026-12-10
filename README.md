@@ -8,8 +8,8 @@ description, presentation practice, teach mode) are switched on in config and
 started by small entry-point scripts that an outside scheduler runs.
 
 Built so far: LLM client with a call log, config skeleton, long-polling Telegram app
-with echo + `/status`, SQLite core schema, a session state machine, a verified golden
-set of Polish corrections, and a model benchmark harness.
+with echo + `/status`, SQLite core schema, training-material and coaching-talk storage,
+a verified golden set of Polish corrections, and a model benchmark harness.
 
 ## Config and privacy
 
@@ -32,7 +32,7 @@ babciobot/
 │   │   ├── status.py      # the /status report, built as data so it is testable offline
 │   │   └── logging_setup.py  # rotating log files for an unattended service
 │   ├── db/                # the SQLite core schema, pedagogy-agnostic (FYR-182)
-│   ├── session/           # per-learner session lifecycle + the card-loop seam (FYR-190)
+│   ├── materials/         # training material + coaching talk: dataclasses and repository
 │   └── llm/               # LLM client, llm_calls log, per-job schemas (FYR-187)
 ├── scripts/
 │   ├── run_bot.py         # run the bot (one command; launchd calls this — LAG-261)
@@ -43,7 +43,7 @@ babciobot/
 ├── data/
 │   └── golden/            # the verified golden set (FYR-193) — committed source data
 ├── logs/                  # rotating bot logs (gitignored)
-├── docs/                  # core-schema.md, session-state-machine.md, launchd-service.md
+├── docs/                  # core-schema.md, llm-calls-schema.md, launchd-service.md
 └── tests/unit/            # offline tests: no network, no token, Telegram mocked
 ```
 
@@ -103,9 +103,9 @@ Consequences you should not be surprised by:
 ## `/status` — the "is it alive" probe
 
 Reports, in one message: uptime and start time; every configured chat id plus the id of the
-chat you asked from (and a loud line if none are configured yet); each learner's anchor time
-with its explicit timezone and the next firing; whether the SQLite database is reachable and
-how many tables it has; the model ids currently in use; the log file path.
+chat you asked from (and a loud line if none are configured yet); whether the SQLite
+database is reachable and how many tables it has; the model ids currently in use; the log
+file path.
 
 ## Running as a launchd service (LAG-261)
 
@@ -139,17 +139,17 @@ tail -f logs/babciobot.log                                # 5. watch startup, th
 happened. Crash restarts come from `KeepAlive` plus a 30 s `ThrottleInterval`. Logs:
 `logs/babciobot.log` (rotating) plus launchd's `logs/launchd.{out,err}.log`.
 
-## Sessions — the state machine under the daily anchor (FYR-190)
+## Training material and coaching talk
 
-A session is one anchor occurrence for one learner: it is *scheduled* when the day is
-planned, *open* once the bot starts running it, and closes as *completed*, *timed_out*,
-*missed* or *cancelled*. Every transition is a committed SQLite write, so a restart
-rebuilds the picture with a SELECT rather than a replay, and `SessionMachine.sweep()` is
-the single call boot catch-up (FYR-191) makes. The lifecycle is deliberately
-pedagogy-agnostic — no cards, no boxes, no scoring — so that T-09's choice of learning
-approach is not pre-empted; what a session *contains* arrives through
-`babciobot.session.seam`. Diagram and reasoning: `docs/session-state-machine.md`; the
-tables it writes: `docs/core-schema.md`.
+A mode run produces one **training material**: a flashcards set, a picture plus scene
+prompt, or a presentation topic, with an answer key the coach can compare against. The
+material is posted to the group; a learner opens a **coaching talk** about it from the
+Discuss button and the conversation continues in a private chat. The talk records who,
+about what, when it started, and when it was last active. Storage lives in
+`babciobot/materials/`; the tables it writes are in `docs/core-schema.md`.
+
+There is no daily slot inside the bot: mode scripts are started by an outside scheduler
+(ADR 0001), so config carries no anchor times.
 
 ## Benchmark — picking the correction and grading models (FYR-194)
 
@@ -186,8 +186,6 @@ runtime, and the `.gitignore` is anchored to the repo root to keep them tracked.
 | `drop_pending_updates` | `[telegram]` | Discard the backlog on restart (no replayed drills). |
 | `group` / `ania` / `piotr` | `[chats]` | The three chat ids. `0` = not captured yet. |
 | `display_name` | `[learners.*]` | How the bot addresses each learner. |
-| `anchor_time` | `[learners.*]` | Daily session time, wall-clock (Ania 07:15, Piotr 21:00). |
-| `timezone` | `[learners.*]` | IANA zone for that anchor — explicit, never the Mac's locale. |
 | `dir` / `level` / `max_bytes` / `backup_count` | `[logs]` | Rotating log files. |
 
 There are deliberately **no word-count knobs**: TELC publishes no word count for the
@@ -200,6 +198,6 @@ carried over wrong.
 - **Secrets**: `~/Projects/babciobot/.env` (chmod 600, gitignored, never in the vault).
 - **Logs**: `logs/babciobot.log`, rotating (gitignored).
 
-> Still to come: the scheduler and per-learner session state (T-07 / FYR-189, FYR-190).
-> The launchd service that starts the bot on boot and restarts it on crash (LAG-261) is
-> documented in `docs/launchd-service.md`.
+> Still to come: the mode runner and learning modes (ADR 0001). The launchd service that
+> starts the bot on boot and restarts it on crash (LAG-261) is documented in
+> `docs/launchd-service.md`.

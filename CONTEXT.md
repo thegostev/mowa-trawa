@@ -105,6 +105,6 @@ id, last heartbeat. Never a place for tunable settings.
 Do not use in new code:
 
 - **"session"** - replaced by training material and coaching talk. The `session/` package,
-  `sessions` table, `docs/session-state-machine.md` and `tests/unit/test_session.py` stay
-  until LAG-1168 removes them. Do not extend them.
+  `sessions` table, `docs/session-state-machine.md` and `tests/unit/test_session.py` were
+  removed by LAG-1168. Do not bring them back.
 - **"card loop"**, **"seam"** - old generic hooks; modes replace them.

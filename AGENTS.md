@@ -55,17 +55,18 @@ layers below it, never above or sideways unless listed:
 
 No test enforces this yet.
 
-**Exists today:** `babciobot/` has `bot/`, `db/`, `llm/`, `session/`, plus `config.py`
+**Exists today:** `babciobot/` has `bot/`, `db/`, `llm/`, `materials/`, plus `config.py`
 and `golden.py` at package root. `scripts/benchmark/` is the model benchmark (golden set
-+ telc rubric), `scripts/correct.py` a one-off correction CLI. `core/`, `materials/`,
-`delivery/`, `coach/`, `modes/`, `cli/`, `images/`, `speech/` and `prompts/` do not exist
-yet. `session/` is retired by LAG-1168; build on `materials/`.
++ telc rubric), `scripts/correct.py` a one-off correction CLI. `core/`, `delivery/`,
+`coach/`, `modes/`, `cli/`, `images/`, `speech/` and `prompts/` do not exist yet.
+`materials/` is the repository for training material and coaching talk; it replaced the
+retired `session/` package, which LAG-1168 removed.
 
 ## Style
 
 - New or changed files under ~250 lines, functions under ~40; split before growing.
-  Existing big files (`scripts/benchmark/*`, `tests/unit/test_benchmark.py`,
-  `test_session.py`) are not split unless the issue asks.
+  Existing big files (`scripts/benchmark/*`, `tests/unit/test_benchmark.py`) are not split
+  unless the issue asks.
 - Frozen dataclasses for domain data - no dicts across module boundaries. Pydantic only
   at the JSON edge: LLM responses and file formats (`llm/schemas.py`, `golden.py`,
   `scripts/benchmark/schemas.py`). Type hints and a one-line docstring on every new
