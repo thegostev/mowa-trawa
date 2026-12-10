@@ -1,0 +1,205 @@
+"""Tests for the one-shot mode runner: exit codes, store/post order, dry-run."""
+
+from __future__ import annotations
+
+import dataclasses
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from babciobot.cli import run_mode
+from babciobot.config import ModeConfig
+from babciobot.modes.base import Material
+
+MINIMAL_CONFIG = """
+[llm]
+base_url = "https://example.invalid/v1"
+timeout_seconds = 1
+max_retries = 0
+retry_backoff_seconds = 0.0
+
+[secrets]
+env_path = "/nonexistent/babciobot-test.env"
+"""
+
+
+class FixedClock:
+    """A clock frozen at one instant."""
+
+    def now(self) -> datetime:
+        """Return the frozen instant."""
+        return datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+
+
+@dataclass
+class FakeStore:
+    """A material store that records the runner's calls in order."""
+
+    saved: list[Material] = field(default_factory=list)
+    marked: list[int] = field(default_factory=list)
+
+    def save(self, material: Material) -> int:
+        """Record the material and return its id."""
+        self.saved.append(material)
+        return len(self.saved)
+
+    def mark_posted(self, material_id: int) -> None:
+        """Record that a material was posted."""
+        self.marked.append(material_id)
+
+
+class FakePoster:
+    """A poster that records posts and failure notices, optionally failing."""
+
+    def __init__(self, *, fail_post: bool = False) -> None:
+        self.posts: list[tuple[Material, int]] = []
+        self.errors: list[str] = []
+        self._fail_post = fail_post
+
+    def post(self, material: Material, material_id: int) -> None:
+        """Record a successful post, or raise if configured to fail."""
+        if self._fail_post:
+            raise RuntimeError("telegram is down")
+        self.posts.append((material, material_id))
+
+    def post_error(self, message: str) -> None:
+        """Record the short failure notice sent to the group."""
+        self.errors.append(message)
+
+
+class BrokenMode:
+    """A mode whose build always fails, to exercise the runner's failure path."""
+
+    name = "broken"
+
+    def build(self, ctx: Any) -> Material:
+        """Fail before producing material."""
+        raise RuntimeError("build exploded")
+
+    def on_reply(self, talk: Any, text: str) -> str | None:
+        """Never called in this test."""
+        return None
+
+
+def _disabled(config: Any) -> Any:
+    """Return a copy of the config with the template mode switched off."""
+    return dataclasses.replace(config, modes={"template": ModeConfig(enabled=False)})
+
+
+def test_disabled_mode_exits_zero_and_touches_nothing(tmp_config: Any, capsys: Any) -> None:
+    """A mode switched off in config is a successful no-op, so the Shortcut stays quiet."""
+    store, poster = FakeStore(), FakePoster()
+    code = run_mode.run(
+        "template", _disabled(tmp_config), store=store, poster=poster, clock=FixedClock()
+    )
+    assert code == 0
+    assert store.saved == [] and store.marked == []
+    assert poster.posts == [] and poster.errors == []
+    assert "disabled" in capsys.readouterr().out
+
+
+def test_normal_run_saves_posts_then_marks_posted(tmp_config: Any, capsys: Any) -> None:
+    """The run order is build -> store -> post (with the id) -> mark posted."""
+    store, poster = FakeStore(), FakePoster()
+    code = run_mode.run("template", tmp_config, store=store, poster=poster, clock=FixedClock())
+    assert code == 0
+    assert len(store.saved) == 1
+    assert store.saved[0].mode == "template"
+    assert poster.posts == [(store.saved[0], 1)]
+    assert store.marked == [1]
+    out = capsys.readouterr().out
+    assert "posted" in out and "material_id=1" in out
+
+
+def test_dry_run_builds_but_does_not_store_or_post(tmp_config: Any, capsys: Any) -> None:
+    """--dry-run prints the material and leaves the store and group untouched."""
+    store, poster = FakeStore(), FakePoster()
+    code = run_mode.run(
+        "template",
+        tmp_config,
+        dry_run=True,
+        store=store,
+        poster=poster,
+        clock=FixedClock(),
+    )
+    assert code == 0
+    assert store.saved == [] and store.marked == []
+    assert poster.posts == []
+    out = capsys.readouterr().out
+    assert "dry-run" in out
+    assert "2026-01-02" in out  # the built material is previewed
+
+
+def test_build_failure_exits_one_and_notifies(tmp_config: Any, monkeypatch: Any, capsys: Any) -> None:
+    """A failure returns non-zero, is logged, and tries to post a short error line."""
+    monkeypatch.setattr(run_mode, "get_mode", lambda name: BrokenMode())
+    store, poster = FakeStore(), FakePoster()
+    code = run_mode.run("broken", tmp_config, store=store, poster=poster, clock=FixedClock())
+    assert code == 1
+    assert poster.posts == []
+    assert any("build exploded" in message for message in poster.errors)
+    assert "FAILED" in capsys.readouterr().out
+
+
+def test_unknown_mode_exits_one_and_lists_known_modes(tmp_config: Any) -> None:
+    """A typo in the Shortcut is a visible failure naming the modes that exist."""
+    store, poster = FakeStore(), FakePoster()
+    code = run_mode.run("no-such-mode", tmp_config, store=store, poster=poster, clock=FixedClock())
+    assert code == 1
+    assert poster.errors and "template" in poster.errors[0]
+
+
+def test_post_failure_exits_one_and_does_not_mark_posted(tmp_config: Any) -> None:
+    """A failed send must not be recorded as posted — the next run may retry."""
+    store, poster = FakeStore(), FakePoster(fail_post=True)
+    code = run_mode.run("template", tmp_config, store=store, poster=poster, clock=FixedClock())
+    assert code == 1
+    assert len(store.saved) == 1
+    assert store.marked == []
+    assert any("telegram is down" in message for message in poster.errors)
+
+
+class UnreachablePoster(FakePoster):
+    """A poster that fails at both posting and the failure notice."""
+
+    def post_error(self, message: str) -> None:
+        """Fail to deliver the notice too."""
+        raise RuntimeError("group unreachable")
+
+
+def test_failure_notice_failure_still_exits_one(tmp_config: Any) -> None:
+    """Failing to announce a failure must not mask the original non-zero exit."""
+    poster = UnreachablePoster(fail_post=True)
+    code = run_mode.run("template", tmp_config, store=FakeStore(), poster=poster, clock=FixedClock())
+    assert code == 1
+
+
+def test_main_dry_run_exits_zero_and_sends_nothing(tmp_path: Path, capsys: Any) -> None:
+    """The real entry point loads config, previews with the template, and sends nothing."""
+    config_path = tmp_path / "config.toml"
+    config_path.write_text(MINIMAL_CONFIG)
+    code = run_mode.main(["--config", str(config_path), "template", "--dry-run"])
+    assert code == 0
+    assert (tmp_path / "logs" / "babciobot.log").exists()
+    assert "dry-run" in capsys.readouterr().out
+
+
+def test_main_accepts_the_mode_flag(tmp_path: Path) -> None:
+    """--mode is an alias for the positional mode name, for one-line shell use."""
+    config_path = tmp_path / "config.toml"
+    config_path.write_text(MINIMAL_CONFIG)
+    assert run_mode.main(["--config", str(config_path), "--mode", "template", "--dry-run"]) == 0
+
+
+def test_main_requires_a_mode(capsys: Any) -> None:
+    """No mode is a usage failure (exit 1), not a silent success."""
+    assert run_mode.main([]) == 1
+    assert "mode" in capsys.readouterr().err.lower()
+
+
+def test_main_missing_config_exits_one(tmp_path: Path, capsys: Any) -> None:
+    """A missing config is a visible failure with a readable message."""
+    code = run_mode.main(["--config", str(tmp_path / "nope.toml"), "template"])
+    assert code == 1
+    assert "config" in capsys.readouterr().err.lower()

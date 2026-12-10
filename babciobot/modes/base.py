@@ -1,0 +1,183 @@
+"""The contract every learning mode implements, plus the mode registry.
+
+A mode is one learning activity (flashcards, picture, presentation, template) started by
+an outside scheduler; see ``docs/adr/0001-modes-run-from-an-outside-scheduler.md``. This
+module deliberately imports nothing above ``config``: modes build material, the runner in
+``babciobot.cli.run_mode`` owns storing, posting and exit codes.
+
+Two stand-ins keep the entry point working before the real layers land:
+
+* :class:`Material` is the minimal material shape. When ``babciobot.materials.Material``
+  arrives (LAG-1168), import that type here instead and keep the field names aligned.
+* :class:`VolatileMaterialStore` and :class:`PrintPoster` are in-process placeholders.
+  ``babciobot.materials`` supplies the repository and ``babciobot.delivery`` the real
+  poster; the runner only needs the protocols below.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Protocol
+
+from babciobot.config import Config
+
+
+class Clock(Protocol):
+    """Anything that can say what time it is in UTC."""
+
+    def now(self) -> datetime:
+        """Return the current instant as a timezone-aware UTC datetime."""
+
+
+class SystemClock:
+    """The real clock used by mode runs."""
+
+    def now(self) -> datetime:
+        """Return the current instant from the operating system, in UTC."""
+        return datetime.now(UTC)
+
+
+@dataclass(frozen=True)
+class Material:
+    """One run's training material, in the minimal shape the runner needs.
+
+    This is the stand-in for ``babciobot.materials.Material`` (LAG-1168): keep ``mode``,
+    ``text`` and ``answer_key`` when the real dataclass lands, or map them one-for-one.
+    """
+
+    mode: str
+    text: str
+    answer_key: str | None = None
+
+
+class Talk(Protocol):
+    """A coaching talk as far as a mode needs it: which material it belongs to."""
+
+    material_id: int
+
+
+@dataclass(frozen=True)
+class ModeContext:
+    """Everything ``Mode.build`` may read: config, an injectable clock, the repo root."""
+
+    config: Config
+    clock: Clock
+    repo_root: Path
+
+
+class Mode(Protocol):
+    """One learning activity. ``build`` is pure; the runner performs all side effects."""
+
+    name: str
+
+    def build(self, ctx: ModeContext) -> Material:
+        """Produce one training material for this run. Must not send anything."""
+
+    def on_reply(self, talk: Talk, text: str) -> str | None:
+        """Handle a learner's message in a coaching talk, or return None to defer."""
+
+
+class MaterialStore(Protocol):
+    """Where a run's material is persisted before delivery."""
+
+    def save(self, material: Material) -> int:
+        """Persist the material and return its id (the Discuss button needs it)."""
+
+    def mark_posted(self, material_id: int) -> None:
+        """Record that delivery succeeded, so a retry does not double-post."""
+
+
+class Poster(Protocol):
+    """Delivery: one material, plus the short notice a failed run tries to send."""
+
+    def post(self, material: Material, material_id: int) -> None:
+        """Send the material to the group."""
+
+    def post_error(self, message: str) -> None:
+        """Send a short failure line to the group, where possible."""
+
+
+def timestamp() -> str:
+    """Return the UTC timestamp every mode-run print line starts with."""
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class VolatileMaterialStore:
+    """In-process placeholder repository; replaced by ``babciobot.materials`` (LAG-1168)."""
+
+    def __init__(self) -> None:
+        self._materials: dict[int, Material] = {}
+        self._posted: set[int] = set()
+
+    def save(self, material: Material) -> int:
+        """Store the material in memory and return the next numeric id."""
+        material_id = len(self._materials) + 1
+        self._materials[material_id] = material
+        return material_id
+
+    def mark_posted(self, material_id: int) -> None:
+        """Record the id as posted.
+
+        Raises:
+            KeyError: if the id was never saved, which is a runner bug.
+        """
+        if material_id not in self._materials:
+            raise KeyError(f"Cannot mark unknown material_id={material_id} as posted.")
+        self._posted.add(material_id)
+
+    def is_posted(self, material_id: int) -> bool:
+        """Return True if this process has marked the id as posted."""
+        return material_id in self._posted
+
+
+class PrintPoster:
+    """In-process placeholder delivery; never touches Telegram."""
+
+    def post(self, material: Material, material_id: int) -> None:
+        """Print the material the real poster will send once delivery lands."""
+        print(
+            f"[{timestamp()}] post material_id={material_id} mode={material.mode}: "
+            f"{material.text}",
+            flush=True,
+        )
+
+    def post_error(self, message: str) -> None:
+        """Print the failure line the real poster will send to the group."""
+        print(f"[{timestamp()}] GROUP ALERT {message}", flush=True)
+
+
+class UnknownModeError(LookupError):
+    """Raised when a Shortcut names a mode that is not registered."""
+
+    def __init__(self, name: str, available: tuple[str, ...]) -> None:
+        names = ", ".join(available) or "(none)"
+        super().__init__(f"Unknown mode {name!r}. Known modes: {names}.")
+        self.name = name
+        self.available = available
+
+
+_REGISTRY: dict[str, Mode] = {}
+
+
+def register(mode: Mode) -> None:
+    """Add a mode to the process-wide registry, replacing any mode of the same name."""
+    _REGISTRY[mode.name] = mode
+
+
+def available_modes() -> tuple[str, ...]:
+    """Return the registered mode names, sorted, for errors and --help output."""
+    return tuple(sorted(_REGISTRY))
+
+
+def get_mode(name: str) -> Mode:
+    """Return the registered mode called ``name``.
+
+    Raises:
+        UnknownModeError: if no mode has that name, listing the names that do.
+    """
+    try:
+        return _REGISTRY[name]
+    except KeyError:
+        raise UnknownModeError(name, available_modes()) from None

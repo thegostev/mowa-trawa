@@ -26,6 +26,8 @@ babciobot/
 ├── .env.example           # names of the secrets; the real .env lives outside the repo
 ├── babciobot/
 │   ├── config.py          # TOML -> typed frozen dataclasses; secret resolution
+│   ├── cli/               # one-shot entry points: run_mode.py is the mode runner
+│   ├── modes/             # Mode contract + registry + one folder per mode (ADR 0001)
 │   ├── bot/               # Telegram layer (FYR-183)
 │   │   ├── app.py         # build the Application, run long-polling
 │   │   ├── handlers.py    # /start, /status, echo — thin async callbacks over pure logic
@@ -40,6 +42,8 @@ babciobot/
 │   └── benchmark/         # model benchmark: correction + telc grading (FYR-194)
 │       └── data/          # committed telc rubric, prompts, model list, provenance
 ├── packaging/launchd/     # plist template for the long-running bot (LAG-261)
+├── bin/
+│   └── run-mode           # one-line mode wrapper; Apple Shortcuts calls this (ADR 0001)
 ├── data/
 │   └── golden/            # the verified golden set (FYR-193) — committed source data
 ├── logs/                  # rotating bot logs (gitignored)
@@ -70,6 +74,44 @@ Then, in Telegram: `/status` in any chat the bot can see, or any text in a DM (i
 
 **Transport:** long-polling (`getUpdates`). No public IP, no webhook, no inbound port on
 the Mac — that is a deliberate choice, not a stopgap.
+
+## Run a mode (Apple Shortcuts — ADR 0001)
+
+A mode is one learning activity (template today; flashcards, picture and presentation
+later). Each run is one command: it reads `config.toml`, makes one training material,
+delivers it, and exits. **The bot never schedules anything itself**; Apple Shortcuts does,
+through its "Run Shell Script" action. See
+`docs/adr/0001-modes-run-from-an-outside-scheduler.md`.
+
+In the Shortcut, add **Run Shell Script**, set Shell to `/bin/bash`, and paste one line:
+
+```bash
+"$HOME/Projects/babciobot/bin/run-mode" template
+```
+
+The wrapper finds the repo from its own path and activates `.venv`, so the line works from
+any working directory and needs no running bot. The line is exact for the layout above;
+replace `$HOME/Projects/babciobot` if the checkout lives elsewhere. A non-zero exit makes
+Shortcuts mark the run as failed.
+
+Run it by hand the same way:
+
+```bash
+bin/run-mode template              # one real run; exit 0 = success, non-zero = failure
+bin/run-mode template --dry-run    # build and print; stores and sends nothing
+bin/run-mode template --config /path/to/config.toml
+```
+
+Exit codes are the contract: **0** for a successful run *and* for a mode with
+`enabled = false` in `[modes.<name>]` (it logs `disabled` and does nothing), **1** for any
+failure. Failures are written to the rotating log (`logs/babciobot.log`) and, where
+delivery is available, a short error line is posted to the group. `--dry-run` still runs
+`build`, so a real mode may make its LLM calls, but it never stores, posts, or marks a
+material.
+
+The template mode (`babciobot/modes/template/`) is a working stand-in: it builds one
+text material and prints it instead of sending, because the delivery module is a later
+issue. Replace its folder with a real mode; the runner and the Shortcut line do not change.
 
 ### Capturing the three chat ids (blocked on FYR-180 / T-03)
 
@@ -187,6 +229,7 @@ runtime, and the `.gitignore` is anchored to the repo root to keep them tracked.
 | `group` / `ania` / `piotr` | `[chats]` | The three chat ids. `0` = not captured yet. |
 | `display_name` | `[learners.*]` | How the bot addresses each learner. |
 | `dir` / `level` / `max_bytes` / `backup_count` | `[logs]` | Rotating log files. |
+| `enabled` | `[modes.<name>]` | Switch one mode on/off. `false` = run exits 0 and does nothing. |
 
 There are deliberately **no word-count knobs**: TELC publishes no word count for the
 writing task (T-11), so the state exam's 30-35 / 165-175 numbers are gone rather than

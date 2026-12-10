@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# One-line entry point for a mode run. Apple Shortcuts' "Run Shell Script" calls this
+# (or Rex CLI does); see docs/adr/0001-modes-run-from-an-outside-scheduler.md.
+#
+# The wrapper exists so the Shortcut line stays one absolute path: it finds the repo
+# from its own location, activates the venv, and execs the Python runner, whose exit
+# code becomes this script's exit code (0 = ran or disabled, non-zero = failure).
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$REPO_ROOT"
+
+if [[ ! -x "$REPO_ROOT/.venv/bin/python" ]]; then
+    echo "run-mode: no .venv at $REPO_ROOT/.venv; run 'make setup' first." >&2
+    exit 1
+fi
+
+exec "$REPO_ROOT/.venv/bin/python" -m babciobot.cli.run_mode "$@"

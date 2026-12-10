@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import os
 import tomllib
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date as dt_date
 from pathlib import Path
@@ -99,6 +100,18 @@ class ExamConfig:
     """The telc exam the learner is working toward; ``None`` means no countdown."""
 
     date: dt_date | None = None
+
+
+@dataclass(frozen=True)
+class ModeConfig:
+    """One mode's ``[modes.<name>]`` table: its on/off switch plus mode-specific knobs.
+
+    ``settings`` holds every key except ``enabled`` unchanged, so a mode can grow its own
+    knobs without changing this parser. An unlisted mode is enabled with no settings.
+    """
+
+    enabled: bool = True
+    settings: Mapping[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -191,6 +204,7 @@ class Config:
     learners: dict[str, LearnerConfig] = field(default_factory=dict)
     images: ImagesConfig = field(default_factory=ImagesConfig)
     exam: ExamConfig = field(default_factory=ExamConfig)
+    modes: dict[str, ModeConfig] = field(default_factory=dict)
 
     def learner_for_chat(self, chat_id: int) -> LearnerConfig | None:
         """Return the learner whose DM this chat id is, or None (group/unknown)."""
@@ -214,6 +228,10 @@ class Config:
             f"No model configured for job {job!r} and no [models] default set. "
             f"Add a [models] line in config.toml. Known jobs: {known}."
         )
+
+    def mode_config(self, name: str) -> ModeConfig:
+        """Return one mode's config, defaulting to enabled when it has no table."""
+        return self.modes.get(name, ModeConfig())
 
 
 def _load_dotenv(path: Path, *, overwrite: bool = False) -> None:
@@ -449,6 +467,29 @@ def _parse_exam(raw: object) -> ExamConfig:
     return ExamConfig(date=_parse_exam_date(raw.get("date")))
 
 
+def _parse_modes(raw: dict[str, object]) -> dict[str, ModeConfig]:
+    """Build the mode table from ``[modes.<name>]`` sub-tables.
+
+    Raises:
+        ConfigError: if a mode's body is not a table or ``enabled`` is not a boolean.
+    """
+    modes: dict[str, ModeConfig] = {}
+    for name, body in raw.items():
+        if not isinstance(body, dict):
+            raise ConfigError(
+                f"[modes.{name}] must be a table with an 'enabled' boolean and, "
+                f"optionally, mode-specific knobs."
+            )
+        enabled = body.get("enabled", True)
+        if not isinstance(enabled, bool):
+            raise ConfigError(
+                f"[modes.{name}] enabled must be true or false, got {enabled!r}."
+            )
+        settings = {str(key): value for key, value in body.items() if key != "enabled"}
+        modes[str(name)] = ModeConfig(enabled=enabled, settings=settings)
+    return modes
+
+
 def load_config(
     path: str | Path = "config.toml",
     *,
@@ -509,6 +550,7 @@ def load_config(
     chats = _parse_chats(raw.get("chats", {}), learners)
     images = _parse_images(raw.get("images", {}))
     exam = _parse_exam(raw.get("exam", {}))
+    modes = _parse_modes(raw.get("modes", {}))
 
     if load_secrets:
         _load_dotenv(secrets.env_path)
@@ -525,4 +567,5 @@ def load_config(
         learners=learners,
         images=images,
         exam=exam,
+        modes=modes,
     )

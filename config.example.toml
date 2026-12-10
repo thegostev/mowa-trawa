@@ -84,3 +84,11 @@ timeout_seconds = 60
 # the coach and modes then behave exactly as if there were no exam. Keep the real date
 # in the gitignored config.toml, never here.
 # date = "2026-06-15"
+
+[modes.template]
+# Every mode has its own table. `bin/run-mode <name>` reads it before building anything.
+# enabled = false makes that run exit 0 with a "disabled" line, so a Shortcut can stay
+# installed while the mode is muted. An unlisted mode is enabled by default.
+enabled = true
+# Mode-specific knobs go here (word counts, decks, ...); the runner passes the whole
+# table to the mode unchanged, so a new knob needs no change in babciobot/config.py.
