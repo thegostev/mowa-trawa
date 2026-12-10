@@ -3,6 +3,7 @@
 __pycache__/
 *.pyc
 *.pyo
+*.egg-info/
 .pytest_cache/
 
 # Secrets — never commit, never in the vault
