@@ -29,6 +29,7 @@ from typing import Any
 
 from telegram import Update
 from telegram.constants import ChatType
+from telegram.error import BadRequest
 from telegram.ext import ContextTypes
 
 from babciobot.bot.coaching import handle_dm, mode_for
@@ -43,6 +44,7 @@ from babciobot.coach.persona import DEFAULT_COACH_LANGUAGE
 from babciobot.config import Config, LearnerConfig
 from babciobot.db.error_reports import record_error_report
 from babciobot.db.schema import connect
+from babciobot.delivery.markdown import PARSE_MODE, markdown_to_html
 from babciobot.materials.opening import OpenedTalk, open_material_talk
 
 log = logging.getLogger(__name__)
@@ -354,7 +356,25 @@ async def coach_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         log.debug("no reply for chat_id=%s type=%s (not addressed)", chat_id, chat_type)
         return
     log.info("reply chat_id=%s type=%s chars=%d", chat_id, chat_type, len(text))
-    await message.reply_text(reply)
+    if learner is None:
+        await message.reply_text(reply)
+    else:
+        await _send_coach_reply(message, reply, chat_id=chat_id)
+
+
+async def _send_coach_reply(message: Any, text: str, *, chat_id: int) -> None:
+    """Send the coach's Markdown as Telegram HTML, falling back to plain text if refused.
+
+    The fallback exists because a formatting bug must never cost the learner the whole
+    answer: if Telegram rejects the entities, the raw text still arrives.
+    """
+    try:
+        await message.reply_text(markdown_to_html(text), parse_mode=PARSE_MODE)
+    except BadRequest as exc:
+        log.warning(
+            "HTML reply rejected chat_id=%s (%s); sending plain text", chat_id, exc
+        )
+        await message.reply_text(text)
 
 
 def record_report(config: Config, learner_slug: str, reason: str) -> int:
