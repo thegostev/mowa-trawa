@@ -6,6 +6,7 @@ from babciobot.config import Config, ConfigError
 from babciobot.speech.audio import AudioError, AudioTooLong, check_length, duration_seconds, to_wav
 from babciobot.speech.models import SpeechNumbers, Transcript, Word
 from babciobot.speech.numbers import speech_numbers
+from babciobot.speech.pronunciation import pronunciation_hint
 from babciobot.speech.superwhisper import SuperwhisperSettings, SuperwhisperTranscriber
 from babciobot.speech.transcriber import Transcriber, TranscriberBusy, TranscriptionError
 
@@ -52,6 +53,7 @@ __all__ = [
     "check_length",
     "duration_seconds",
     "make_transcriber",
+    "pronunciation_hint",
     "speech_numbers",
     "to_wav",
 ]

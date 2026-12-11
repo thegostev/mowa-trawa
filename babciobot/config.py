@@ -248,6 +248,9 @@ class SpeechConfig:
     timeout_seconds: float = 120.0
     lock_timeout_seconds: int = 120
     max_seconds: int = 180
+    hint_enabled: bool = True
+    hint_model: str = "gemini-3.8-flash"
+    hint_timeout_seconds: float = 30.0
 
 
 @dataclass(frozen=True)
@@ -627,12 +630,20 @@ def _parse_speech(raw: object, repo_root: Path) -> SpeechConfig:
             raw.get("lock_timeout_seconds", SpeechConfig.lock_timeout_seconds)
         )
         max_seconds = _as_int(raw.get("max_seconds", SpeechConfig.max_seconds))
+        hint_timeout_seconds = _as_float(
+            raw.get("hint_timeout_seconds", SpeechConfig.hint_timeout_seconds)
+        )
     except (TypeError, ValueError) as exc:
         raise ConfigError(f"Bad [speech] value: {exc}") from exc
     if timeout_seconds <= 0 or lock_timeout_seconds <= 0 or max_seconds <= 0:
         raise ConfigError("[speech] timeout, lock timeout and max_seconds must be positive.")
+    if hint_timeout_seconds <= 0:
+        raise ConfigError("[speech] hint_timeout_seconds must be positive.")
     return SpeechConfig(
         backend=str(raw.get("backend", SpeechConfig.backend)).strip().lower(),
+        hint_enabled=bool(raw.get("hint_enabled", SpeechConfig.hint_enabled)),
+        hint_model=str(raw.get("hint_model", SpeechConfig.hint_model)).strip(),
+        hint_timeout_seconds=hint_timeout_seconds,
         mode_key=str(raw.get("mode_key", SpeechConfig.mode_key)).strip(),
         restore_mode_key=str(
             raw.get("restore_mode_key", SpeechConfig.restore_mode_key)
