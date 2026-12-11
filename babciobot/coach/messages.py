@@ -174,4 +174,4 @@ def pronunciation_coach(
     hint: str, coach_language: str = DEFAULT_COACH_LANGUAGE
 ) -> str:
     """Return the separate message that marks the hint as the pronunciation coach."""
-    return f"{_line(_PRONUNCIATION_COACH, coach_language)}\n\n{hint}"
+    return f"**{_line(_PRONUNCIATION_COACH, coach_language)}**\n\n{hint}"
