@@ -8,6 +8,7 @@ objects, so this package never imports a sibling layer.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, runtime_checkable
@@ -61,14 +62,18 @@ class Sender(Protocol):
 
 @runtime_checkable
 class PostedMaterialStore(Protocol):
-    """Where delivery records the Telegram message id of a material.
+    """Where delivery records the Telegram message ids of a material.
 
-    Matches :meth:`babciobot.materials.MaterialsRepository.mark_posted`; the caller passes
-    that repository in because ``delivery`` may not import the ``materials`` layer.
+    Matches :meth:`babciobot.materials.MaterialsRepository.mark_posted` (and
+    ``set_message_ids``); the caller passes that repository in because ``delivery`` may
+    not import the ``materials`` layer.
     """
 
     def mark_posted(self, material_id: int, *, group_message_id: int, now_iso: str) -> bool:
         """Move the material to ``posted``; return False when it was not in ``created``."""
+
+    def set_message_ids(self, material_id: int, *, message_ids: Sequence[int]) -> None:
+        """Store every message id of a multi-message material (the first is already stored)."""
 
 
 class GroupChatIdStore(Protocol):
@@ -76,6 +81,18 @@ class GroupChatIdStore(Protocol):
 
     def set_group_chat_id(self, chat_id: int) -> None:
         """Persist the new group chat id for later runs."""
+
+
+@dataclass(frozen=True)
+class SpoilerPart:
+    """One message of a spoiler series: the text plus the fragments it hides.
+
+    Telegram opens every spoiler in a message on one tap, so a multi-answer material is
+    posted as one message per answer (LAG-1214).
+    """
+
+    text: str
+    hidden: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -94,6 +111,24 @@ class DeliveryResult:
     parse_mode: str
     button_url: str
     photo: Path | bytes | None = None
+    dry_run: bool = False
+
+
+@dataclass(frozen=True)
+class SeriesResult:
+    """A material posted as one message per part, with every Telegram message id.
+
+    ``message_ids`` is ``()`` on a dry run; ``texts`` holds the rendered HTML body of each
+    message. The Work button rides on the last message only.
+    """
+
+    kind: str  # "spoiler_series"
+    material_id: int
+    chat_id: int
+    message_ids: tuple[int, ...]
+    texts: tuple[str, ...]
+    parse_mode: str
+    button_url: str
     dry_run: bool = False
 
 

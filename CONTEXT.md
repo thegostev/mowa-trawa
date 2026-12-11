@@ -14,8 +14,10 @@ training material belongs to one group. Today one group runs (Ania + Piotr). Ord
 chatter does not reach the bot (privacy mode).
 
 **Group settings** - which training plugins a group gets, with their params. Defaults apply
-where a group sets nothing. Set by the human in `config.toml` today; times still live in
-the scheduler.
+where a group sets nothing. `[groups.<slug>]` in `config.toml` carries the group's chat id
+and per-plugin overrides over `[modes.<name>]`; the slug is the key stored on every
+training material, and `bin/run-mode <mode> --group <slug>` picks it. Set by the human;
+times still live in the scheduler.
 
 **Catalog** - (future) the group's chosen set of training plugins and day parts, picked by
 the user with buttons, like filling a cart. Reconfigurable. Not built; see the PRD.
@@ -71,10 +73,12 @@ one training material, posts it, exits. Exception: heartbeat makes no training m
 the coach can compare. For picture mode it is the scene prompt itself.
 
 **Three-sentence flashcards** - one training material with three short sentences, 2-6
-words each, shown in Ukrainian; the Polish translation of each is spoiler-hidden. The
-learner says the Polish out loud, then taps to reveal. Polish written by the LLM, checked
-by a second model, never repeated. Has a Work button: tapping it opens a talk where the coach
-answers doubts ("was I right?", "why this form?"). Replaces the old "flashcard" (Polish shown first).
+words each, shown in Ukrainian; the Polish translation of each is spoiler-hidden. Each
+sentence is posted as its own message, so one tap reveals only that answer. The learner
+says the Polish out loud, then taps to reveal. Polish written by the LLM, checked
+by a second model, never repeated. Has a Work button on the last message: tapping it opens
+a talk where the coach answers doubts ("was I right?", "why this form?"). Replaces the old
+"flashcard" (Polish shown first).
 
 **Flagged set** - learner reports that the bot's Polish was wrong, sent with `/zglos` and a
 free-text reason (an **error report**). Not tied to a message; keeps the open talk id when

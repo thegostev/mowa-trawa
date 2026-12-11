@@ -126,6 +126,22 @@ def test_build_returns_three_pairs_with_hidden_polish(tmp_config: Any) -> None:
     assert llm.check_calls[0]["model"] == "checker-model"
 
 
+def test_build_splits_each_sentence_into_its_own_part(tmp_config: Any) -> None:
+    """One part per pair, numbered and hiding only that pair's Polish (LAG-1214)."""
+    llm = FakeLlm()
+    llm.write_responses = [SentenceSet(sentences=[pair(index) for index in range(3)])]
+    llm.check_responses = [ok_reviews(3)]
+
+    material = make_mode(llm).build(make_ctx(flashcards_config(tmp_config)))
+
+    assert len(material.parts) == 3
+    for index, (part, uk, pl) in enumerate(zip(material.parts, UK, PL, strict=True), start=1):
+        assert part.text == f"{index}. {uk}\n🇵🇱 {pl}"
+        assert part.hidden == (pl,)
+    # The one-message rendering is kept for storage, elements and the coach brief.
+    assert material.text == "\n\n".join(part.text for part in material.parts)
+
+
 def test_both_models_get_the_prompt_as_a_user_message(tmp_config: Any) -> None:
     """Ollama Cloud returns nothing for a system-only request (LAG-1174 live test)."""
     llm = FakeLlm()
@@ -334,7 +350,7 @@ def test_store_persists_hidden_and_elements(tmp_path: Any) -> None:
         repository = MaterialsRepository(conn)
         from babciobot.cli.live import RepositoryMaterialStore
 
-        store = RepositoryMaterialStore(repository)
+        store = RepositoryMaterialStore(repository, group_slug="ania-piotr")
         store.save(
             MaterialDraft(
                 mode="flashcards",

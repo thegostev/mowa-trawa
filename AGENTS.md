@@ -91,7 +91,9 @@ effects the same way for every mode: load config → exit 0 if disabled → `bui
 code.
 
 Each group post carries a Work button (Заряджай); tapping it opens or reopens the talk for
-that material, history included (ADR 0003). A learner has at most one open talk: the button
+that material, history included (ADR 0003). A material posted as a series (flashcards, one
+message per sentence) carries one button, on its last message. A learner has at most one
+open talk: the button
 on another material closes the current one. The talk is sticky - plain DMs go to it, a new
 group post does not move it - and it closes lazily after `[coach] talk_idle_minutes` (60)
 with no messages: the bot notices on her next message, never on a timer. A plain DM with no

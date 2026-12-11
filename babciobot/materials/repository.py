@@ -14,11 +14,13 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Sequence
 
 from babciobot.materials.models import Material, MaterialStatus, Talk
 
 _MATERIAL_COLUMNS = (
-    "id, mode, content_json, answer_key_json, group_message_id, status, created_at, posted_at"
+    "id, mode, group_slug, content_json, answer_key_json, group_message_id, status, "
+    "created_at, posted_at"
 )
 _TALK_COLUMNS = "id, learner_id, material_id, started_at, last_active_at, closed_at"
 
@@ -39,6 +41,7 @@ class MaterialsRepository:
         self,
         *,
         mode: str,
+        group_slug: str,
         content_json: str,
         answer_key_json: str | None = None,
         now_iso: str,
@@ -47,15 +50,31 @@ class MaterialsRepository:
 
         Args:
             mode: Mode name, e.g. ``"flashcards"``.
+            group_slug: ``[groups.<slug>]`` key this run posted for (LAG-1201).
             content_json: Opaque JSON the mode produced for delivery.
             answer_key_json: Opaque JSON the coach compares the drill against, or None.
             now_iso: ISO8601 UTC value for ``created_at``.
+
+        Raises:
+            ValueError: if ``group_slug`` is empty — a material with no group could never
+                be routed.
         """
+        slug = group_slug.strip()
+        if not slug:
+            raise ValueError("create needs a non-empty group_slug.")
         with self._conn:
             cur = self._conn.execute(
-                "INSERT INTO materials (mode, content_json, answer_key_json, status, created_at) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (mode, content_json, answer_key_json, MaterialStatus.CREATED.value, now_iso),
+                "INSERT INTO materials "
+                "(mode, group_slug, content_json, answer_key_json, status, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    mode,
+                    slug,
+                    content_json,
+                    answer_key_json,
+                    MaterialStatus.CREATED.value,
+                    now_iso,
+                ),
             )
         material_id = int(cur.lastrowid or 0)
         stored = self.get(material_id)
@@ -147,6 +166,35 @@ class MaterialsRepository:
                 ),
             )
         return cur.rowcount == 1
+
+    def set_message_ids(
+        self, material_id: int, *, message_ids: Sequence[int]
+    ) -> None:
+        """Store every Telegram message id of a multi-message material in ``content_json``.
+
+        The first id is already in ``group_message_id`` (written by :meth:`mark_posted`);
+        the full ``message_ids`` list lets a reply to any message of the material find it
+        (LAG-1198).
+
+        Raises:
+            KeyError: if no material has that id.
+            ValueError: if the stored ``content_json`` is not a JSON object.
+        """
+        material = self.get(material_id)
+        if material is None:
+            raise KeyError(f"Cannot store message ids for unknown material_id={material_id}.")
+        payload = json.loads(material.content_json)
+        if not isinstance(payload, dict):
+            raise ValueError(
+                f"material_id={material_id} content_json is not a JSON object; "
+                "cannot add message_ids."
+            )
+        payload["message_ids"] = list(message_ids)
+        with self._conn:
+            self._conn.execute(
+                "UPDATE materials SET content_json = ? WHERE id = ?",
+                (json.dumps(payload, ensure_ascii=False), material_id),
+            )
 
     def mark_failed(self, material_id: int) -> bool:
         """Move a ``created`` material to ``failed`` so it is never retried blindly.

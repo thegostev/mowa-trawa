@@ -21,7 +21,7 @@ from __future__ import annotations
 import os
 import tomllib
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date as dt_date
 from pathlib import Path
 from typing import cast
@@ -29,6 +29,10 @@ from typing import cast
 # Chat ids are Telegram integers (negative for groups); 0 is never valid, so it is the
 # "not captured yet" sentinel. Written out so grep finds every place that assumes it.
 UNSET_CHAT_ID = 0
+
+# The slug a run uses when config.toml predates [groups.<slug>]: its one group is the
+# [chats] group. Keeps an existing config working until the human adds a group table.
+LEGACY_GROUP_SLUG = "main"
 
 # Coach languages the product supports; the coach package keeps the same set and a test
 # guards against drift (config must not import coach — dependency direction).
@@ -112,6 +116,31 @@ class ModeConfig:
 
     enabled: bool = True
     settings: Mapping[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ModeOverride:
+    """One mode's settings inside a group: an optional switch plus settings overrides.
+
+    ``enabled`` is ``None`` when the group sets no switch, so a group can tune a mode's
+    settings without turning the shared default on or off.
+    """
+
+    enabled: bool | None = None
+    settings: Mapping[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class GroupConfig:
+    """One Telegram group's training setup: its chat id and per-plugin overrides.
+
+    The slug is the stable key stored on every training material
+    (``materials.group_slug``, LAG-1201); the human picks it in ``config.toml``.
+    """
+
+    slug: str
+    chat_id: int
+    modes: dict[str, ModeOverride] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -205,6 +234,7 @@ class Config:
     images: ImagesConfig = field(default_factory=ImagesConfig)
     exam: ExamConfig = field(default_factory=ExamConfig)
     modes: dict[str, ModeConfig] = field(default_factory=dict)
+    groups: dict[str, GroupConfig] = field(default_factory=dict)
 
     def learner_for_chat(self, chat_id: int) -> LearnerConfig | None:
         """Return the learner whose DM this chat id is, or None (group/unknown)."""
@@ -232,6 +262,49 @@ class Config:
     def mode_config(self, name: str) -> ModeConfig:
         """Return one mode's config, defaulting to enabled when it has no table."""
         return self.modes.get(name, ModeConfig())
+
+    def resolve_group(self, slug: str | None) -> GroupConfig:
+        """Return the group a run posts for, by slug or by the only configured group.
+
+        With no ``[groups.<slug>]`` table at all, a config predating LAG-1201 resolves to
+        one legacy group keyed :data:`LEGACY_GROUP_SLUG` whose chat id is ``[chats] group``.
+        The chat id may still be the unset sentinel: a dry run needs no chat, and a live
+        run fails with the fix in :class:`babciobot.delivery.Delivery`.
+
+        Raises:
+            ConfigError: if ``slug`` names no group, or if several groups exist and no
+                slug was given.
+        """
+        if slug is not None:
+            group = self.groups.get(slug)
+            if group is None:
+                known = ", ".join(sorted(self.groups)) or "(none configured)"
+                raise ConfigError(
+                    f"Unknown group {slug!r}. Groups in config.toml: {known}. "
+                    f"Add [groups.{slug}] with a chat_id, or fix the typo."
+                )
+            return group
+        if len(self.groups) == 1:
+            return next(iter(self.groups.values()))
+        if len(self.groups) > 1:
+            known = ", ".join(sorted(self.groups))
+            raise ConfigError(f"More than one group is configured ({known}); pass --group <slug>.")
+        return GroupConfig(slug=LEGACY_GROUP_SLUG, chat_id=self.chats.group)
+
+    def for_group(self, group: GroupConfig) -> Config:
+        """Return a copy whose ``[modes.<name>]`` tables carry this group's overrides.
+
+        A mode reads ``ctx.config.mode_config(name)``, so resolving the group once here keeps
+        every mode unaware of groups: its knobs simply have the group's values.
+        """
+        modes = dict(self.modes)
+        for name, override in group.modes.items():
+            base = modes.get(name, ModeConfig())
+            modes[name] = ModeConfig(
+                enabled=base.enabled if override.enabled is None else override.enabled,
+                settings={**base.settings, **override.settings},
+            )
+        return replace(self, modes=modes)
 
 
 def _load_dotenv(path: Path, *, overwrite: bool = False) -> None:
@@ -376,6 +449,21 @@ def _parse_learners(raw: dict[str, object]) -> dict[str, LearnerConfig]:
     return learners
 
 
+def _parse_chat_id(name: str, value: object) -> int:
+    """Coerce one chat id, with an error that says what a chat id looks like.
+
+    Raises:
+        ConfigError: if the value is not an integer.
+    """
+    try:
+        return _as_int(value)
+    except (TypeError, ValueError) as exc:
+        raise ConfigError(
+            f"Bad chat id for {name!r}: {value!r} is not an integer. Chat ids are "
+            f"plain numbers (negative for groups), or {UNSET_CHAT_ID} when not yet known."
+        ) from exc
+
+
 def _parse_chats(
     raw: dict[str, object],
     learners: dict[str, LearnerConfig],
@@ -386,15 +474,6 @@ def _parse_chats(
         ConfigError: on a non-integer id or a key that matches no learner (a typo would
             otherwise silently leave a DM unconfigured).
     """
-    def _as_id(name: str, value: object) -> int:
-        try:
-            return _as_int(value)
-        except (TypeError, ValueError) as exc:
-            raise ConfigError(
-                f"Bad chat id for {name!r}: {value!r} is not an integer. Chat ids are "
-                f"plain numbers (negative for groups), or {UNSET_CHAT_ID} when not yet known."
-            ) from exc
-
     unknown = sorted(set(raw) - {"group"} - set(learners))
     if unknown:
         known = ", ".join(sorted(["group", *learners]))
@@ -403,9 +482,69 @@ def _parse_chats(
             f"Known chats: {known}. Add a [learners.<key>] table or fix the typo."
         )
 
-    group = _as_id("group", raw.get("group", UNSET_CHAT_ID))
-    dms = {key: _as_id(key, raw.get(key, UNSET_CHAT_ID)) for key in learners}
+    group = _parse_chat_id("group", raw.get("group", UNSET_CHAT_ID))
+    dms = {key: _parse_chat_id(key, raw.get(key, UNSET_CHAT_ID)) for key in learners}
     return ChatsConfig(group=group, dms=dms)
+
+
+def _parse_group_modes(slug: str, raw: object) -> dict[str, ModeOverride]:
+    """Build one group's per-plugin overrides from its ``modes`` sub-tables.
+
+    Raises:
+        ConfigError: if ``modes`` or a mode body is not a table, or ``enabled`` is not
+            a boolean.
+    """
+    if not isinstance(raw, dict):
+        raise ConfigError(
+            f"[groups.{slug}.modes] must be a table of [groups.{slug}.modes.<name>] "
+            f"overrides."
+        )
+    overrides: dict[str, ModeOverride] = {}
+    for name, body in raw.items():
+        if not isinstance(body, dict):
+            raise ConfigError(
+                f"[groups.{slug}.modes.{name}] must be a table with optional 'enabled' "
+                f"and mode-specific knobs."
+            )
+        enabled = body.get("enabled")
+        if enabled is not None and not isinstance(enabled, bool):
+            raise ConfigError(
+                f"[groups.{slug}.modes.{name}] enabled must be true or false, "
+                f"got {enabled!r}."
+            )
+        settings = {str(key): value for key, value in body.items() if key != "enabled"}
+        overrides[str(name)] = ModeOverride(enabled=enabled, settings=settings)
+    return overrides
+
+
+def _parse_groups(
+    raw: dict[str, object],
+    chats: ChatsConfig,
+) -> dict[str, GroupConfig]:
+    """Build the group table from ``[groups.<slug>]`` sub-tables (LAG-1201).
+
+    A group's ``chat_id`` falls back to ``[chats] group`` when omitted, so one chat id in
+    config.toml is enough until more groups arrive.
+
+    Raises:
+        ConfigError: if a group body is not a table or a chat id is not an integer.
+    """
+    groups: dict[str, GroupConfig] = {}
+    for slug, body in raw.items():
+        if not isinstance(body, dict):
+            raise ConfigError(
+                f"[groups.{slug}] must be a table with a chat_id and optional "
+                f"[groups.{slug}.modes.<name>] overrides."
+            )
+        chat_id = _parse_chat_id(
+            f"groups.{slug}.chat_id", body.get("chat_id", chats.group)
+        )
+        groups[str(slug)] = GroupConfig(
+            slug=str(slug),
+            chat_id=chat_id,
+            modes=_parse_group_modes(str(slug), body.get("modes", {})),
+        )
+    return groups
 
 
 def _parse_images(raw: dict[str, object]) -> ImagesConfig:
@@ -550,6 +689,7 @@ def load_config(
     logs = _parse_logs(raw.get("logs", {}), repo_root)
     learners = _parse_learners(raw.get("learners", {}))
     chats = _parse_chats(raw.get("chats", {}), learners)
+    groups = _parse_groups(raw.get("groups", {}), chats)
     images = _parse_images(raw.get("images", {}))
     exam = _parse_exam(raw.get("exam", {}))
     modes = _parse_modes(raw.get("modes", {}))
@@ -570,4 +710,5 @@ def load_config(
         images=images,
         exam=exam,
         modes=modes,
+        groups=groups,
     )

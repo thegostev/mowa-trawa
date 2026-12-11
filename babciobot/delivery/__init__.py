@@ -16,6 +16,8 @@ from babciobot.delivery.models import (
     PostedMaterialStore,
     Sender,
     SentMessage,
+    SeriesResult,
+    SpoilerPart,
 )
 from babciobot.delivery.render import render_spoiler
 from babciobot.delivery.stores import SqliteGroupChatIdStore
@@ -30,6 +32,8 @@ __all__ = [
     "PostedMaterialStore",
     "Sender",
     "SentMessage",
+    "SeriesResult",
+    "SpoilerPart",
     "SqliteGroupChatIdStore",
     "TelegramSender",
     "render_spoiler",

@@ -29,8 +29,15 @@ _V3_TO_V4: tuple[str, ...] = (
     "ON error_reports(learner_slug, created_at);",
 )
 
+# v4 -> v5: every material carries its group key (LAG-1201). Old rows keep an empty
+# slug; the next mode run writes a real one.
+_V4_TO_V5: tuple[str, ...] = (
+    "ALTER TABLE materials ADD COLUMN group_slug TEXT NOT NULL DEFAULT '';",
+)
+
 MIGRATIONS: dict[int, tuple[str, ...]] = {
     3: _V3_TO_V4,
+    4: _V4_TO_V5,
 }
 
 

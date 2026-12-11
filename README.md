@@ -107,8 +107,13 @@ bin/run-mode template --dry-run    # build and print; stores and sends nothing
 bin/run-mode template --config /path/to/config.toml
 bin/run-mode flashcards            # 3 Ukrainian sentences, Polish under spoilers
 bin/run-mode flashcards --dry-run  # still calls both models, prints the checked pairs
+bin/run-mode flashcards --group ania-piotr  # one [groups.<slug>] when several exist
 bin/run-mode heartbeat             # weekly liveness post; stores no material
 ```
+
+With exactly one group in `config.toml`, `--group` may be left out. Every material stores
+the group's slug; delivery posts to that group's chat id. A config without `[groups.<slug>]`
+still runs: it resolves to one legacy `main` group built from `[chats] group`.
 
 For the heartbeat (LAG-370), add a second Shortcut with the same line but `heartbeat`,
 scheduled once a week (e.g. Monday 09:00). It posts a short status line to the group with
