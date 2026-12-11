@@ -13,10 +13,11 @@ import sqlite3
 import pytest
 
 from babciobot.db import SCHEMA_VERSION, TABLES, SchemaError, connect, init_db, schema_version
+from babciobot.db.migrations import MIGRATIONS
 from babciobot.db.schema import CREATE_LLM_CALLS_SQL, utc_now_iso
 from babciobot.llm.logging import LlmCallsLog
 
-CORE_TABLES = {"learners", "materials", "talks", "messages", "llm_calls", "config"}
+CORE_TABLES = {"learners", "materials", "talks", "error_reports", "messages", "llm_calls", "config"}
 PEDAGOGY_TABLES = {"cards", "card_reviews", "decks", "reviews", "leitner_boxes"}
 
 
@@ -109,15 +110,94 @@ def test_schema_version_stamped(tmp_path):
         assert schema_version(conn) == SCHEMA_VERSION
 
 
-def test_refuses_older_schema_version(tmp_path):
-    """CREATE TABLE IF NOT EXISTS ignores a changed definition — say so instead of hiding it."""
+def test_refuses_older_schema_version_with_no_migration_path(tmp_path):
+    """CREATE TABLE IF NOT EXISTS ignores a changed definition — say so instead of hiding it.
+    Versions before the first migration step have no path forward."""
     db = tmp_path / "bot.db"
     init_db(db)
     with connect(db) as conn:
-        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION - 1};")
+        conn.execute("PRAGMA user_version = 1;")
         conn.commit()
-    with pytest.raises(SchemaError, match="no migration runner"):
+    with pytest.raises(SchemaError, match="no migration"):
         init_db(db)
+    with connect(db) as conn:
+        assert schema_version(conn) == 1  # refused, not half-upgraded
+
+
+def _make_v3_database(path) -> None:
+    """A database exactly as schema v3 left it: every table but error_reports."""
+    with connect(path) as conn:
+        for table in TABLES:
+            if table.name == "error_reports":
+                continue
+            conn.execute(table.ddl)
+            for index_sql in table.indexes:
+                conn.execute(index_sql)
+        conn.execute("PRAGMA user_version = 3;")
+        conn.commit()
+
+
+def test_every_version_bump_has_a_migration_step():
+    """Bumping SCHEMA_VERSION without a step would strand the live database."""
+    assert set(range(3, SCHEMA_VERSION)) <= set(MIGRATIONS)
+
+
+def test_migrates_v3_database_to_current_and_keeps_data(tmp_path):
+    """The live bot's file is v3 with posted materials; flashcards read them back."""
+    db = tmp_path / "bot.db"
+    _make_v3_database(db)
+    with connect(db) as conn:
+        material_id = _new_material(conn)
+        conn.commit()
+
+    init_db(db)
+
+    with connect(db) as conn:
+        assert schema_version(conn) == SCHEMA_VERSION
+        assert _table_names(conn) == CORE_TABLES
+        indexes = {
+            row["name"]
+            for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'index'")
+        }
+        assert {"ix_error_reports_created", "ix_error_reports_learner"} <= indexes
+        assert conn.execute("SELECT id FROM materials").fetchone()["id"] == material_id
+    init_db(db)  # and stays idempotent afterwards
+
+
+def test_migration_and_stamp_land_in_one_transaction(tmp_path, monkeypatch):
+    """A kill at the stamp leaves the file at v3, untouched, and a retry still migrates."""
+    from babciobot.db import schema as schema_module
+
+    db = tmp_path / "bot.db"
+    _make_v3_database(db)
+
+    class KilledAtTheStamp:
+        def __init__(self, conn):
+            self._conn = conn
+
+        def execute(self, sql, *args, **kwargs):
+            if "user_version =" in sql:
+                raise KeyboardInterrupt("SIGKILL between the migration and the stamp")
+            return self._conn.execute(sql, *args, **kwargs)
+
+        def __getattr__(self, name):
+            return getattr(self._conn, name)
+
+    real_connect = schema_module.connect
+    monkeypatch.setattr(
+        schema_module, "connect", lambda path: KilledAtTheStamp(real_connect(path))
+    )
+    with pytest.raises(KeyboardInterrupt):
+        init_db(db)
+    monkeypatch.undo()
+
+    with connect(db) as conn:
+        assert schema_version(conn) == 3
+        assert "error_reports" not in _table_names(conn)
+
+    init_db(db)
+    with connect(db) as conn:
+        assert schema_version(conn) == SCHEMA_VERSION
 
 
 def test_materials_store_the_delivery_facts(tmp_path):

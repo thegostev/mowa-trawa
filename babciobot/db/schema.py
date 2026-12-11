@@ -25,10 +25,12 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from babciobot.db.migrations import missing_steps, steps_between
+
 # Bumped only when the DDL below changes in a way an existing database cannot satisfy by
-# re-running ``init_db``. Stamped into ``PRAGMA user_version``; see ``docs/core-schema.md``
-# for why there is no migration runner yet.
-SCHEMA_VERSION = 3
+# re-running ``init_db``. Stamped into ``PRAGMA user_version``. Every bump needs a step in
+# ``babciobot/db/migrations.py``; see ``docs/core-schema.md``.
+SCHEMA_VERSION = 4
 
 
 class SchemaError(Exception):
@@ -100,6 +102,23 @@ CREATE TABLE IF NOT EXISTS talks (
     started_at TEXT NOT NULL,
     last_active_at TEXT NOT NULL,
     closed_at TEXT
+);
+"""
+
+# --- error_reports ----------------------------------------------------------------
+# The flagged set: a learner reports that the bot's Polish was wrong, with a free-text
+# reason, any time (PRD 0001 decision 8). Kept apart from the golden set as bad examples.
+# ``learner_slug`` is the stable config key, so a report survives before a learners row
+# exists; the ids are filled in when they do, and go NULL if that row is deleted.
+CREATE_ERROR_REPORTS_SQL = """
+CREATE TABLE IF NOT EXISTS error_reports (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    learner_slug TEXT NOT NULL,
+    learner_id INTEGER REFERENCES learners(id) ON DELETE SET NULL,
+    talk_id INTEGER REFERENCES talks(id) ON DELETE SET NULL,
+    material_id INTEGER REFERENCES materials(id) ON DELETE SET NULL,
+    reason TEXT NOT NULL,
+    created_at TEXT NOT NULL
 );
 """
 
@@ -192,6 +211,20 @@ TABLES: tuple[Table, ...] = (
         ),
     ),
     Table(
+        name="error_reports",
+        ddl=CREATE_ERROR_REPORTS_SQL,
+        indexes=(
+            "CREATE INDEX IF NOT EXISTS ix_error_reports_created "
+            "ON error_reports(created_at);",
+            "CREATE INDEX IF NOT EXISTS ix_error_reports_learner "
+            "ON error_reports(learner_slug, created_at);",
+        ),
+        why=(
+            "The flagged set: learner reports of wrong Polish, with the open talk and "
+            "material when there is one. The mirror of the golden set."
+        ),
+    ),
+    Table(
         name="messages",
         ddl=CREATE_MESSAGES_SQL,
         indexes=(
@@ -278,8 +311,9 @@ def schema_version(conn: sqlite3.Connection) -> int:
 def init_db(path: str | Path) -> Path:
     """Create the core schema if it is not already there, and stamp the version.
 
-    Idempotent: safe to call on every boot, on an empty file, on a database this function
-    already created, and on one that :class:`babciobot.llm.logging.LlmCallsLog` created
+    Idempotent: safe to call on every boot, on an empty file, on an older stamped file with
+    a migration path (the steps run first, see :mod:`babciobot.db.migrations`), on a database
+    this function already created, and on one that :class:`babciobot.llm.logging.LlmCallsLog` created
     first (``llm_calls`` is the same statement in both places).
 
     Args:
@@ -292,8 +326,8 @@ def init_db(path: str | Path) -> Path:
         SchemaError: if the file cannot be opened, if it was written by a *newer* schema
             version than this code knows about (continuing would corrupt data written by
             the newer code), or if it was written by an *older* one (``CREATE TABLE IF NOT
-            EXISTS`` silently ignores the changed definition, so the file would keep its
-            stale columns while the code assumes the new ones).
+            EXISTS`` silently ignores the changed definition) and no migration path to the
+            current version exists in :mod:`babciobot.db.migrations`.
     """
     db_path = Path(path).expanduser()
     conn = connect(db_path)
@@ -311,15 +345,19 @@ def init_db(path: str | Path) -> Path:
         # is not this case — that is an unstamped file (e.g. one LlmCallsLog created first),
         # which the statements below complete correctly.
         if 0 < found < SCHEMA_VERSION:
-            raise SchemaError(
-                f"Database {db_path} is at schema version {found}, but this code needs "
-                f"version {SCHEMA_VERSION}, and CREATE TABLE IF NOT EXISTS will not alter "
-                f"the existing tables. There is no migration runner yet: delete the file "
-                f"and let it be recreated, or add babciobot/db/migrations.py."
-            )
-        # One transaction covering the DDL *and* the version stamp, so a kill in between
-        # cannot leave a fully-created database stamped version 0 — which the guard above
-        # would then read as "unstamped, complete it", the one case it lets through.
+            gaps = missing_steps(found, SCHEMA_VERSION)
+            if gaps:
+                raise SchemaError(
+                    f"Database {db_path} is at schema version {found}, but this code needs "
+                    f"version {SCHEMA_VERSION}, and there is no migration from version(s) "
+                    f"{gaps} in babciobot/db/migrations.py. CREATE TABLE IF NOT EXISTS will "
+                    f"not alter the existing tables: delete the file and let it be "
+                    f"recreated, or add the missing step."
+                )
+        migration = steps_between(found, SCHEMA_VERSION) if found > 0 else []
+        # One transaction covering any migration steps, the DDL *and* the version stamp, so
+        # a kill in between cannot leave a fully-created database stamped version 0 — which
+        # the guard above would read as "unstamped, complete it" — nor a half-migrated file.
         #
         # The BEGIN is explicit and deliberate. sqlite3's legacy isolation_level ('') only
         # opens an implicit transaction for DML, so a bare `with conn:` around CREATE TABLE
@@ -330,6 +368,8 @@ def init_db(path: str | Path) -> Path:
         # already set it.
         conn.execute("BEGIN IMMEDIATE;")
         try:
+            for sql in migration:
+                conn.execute(sql)
             for table in TABLES:
                 conn.execute(table.ddl)
                 for index_sql in table.indexes:

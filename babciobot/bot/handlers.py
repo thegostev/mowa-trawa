@@ -31,7 +31,11 @@ from telegram.constants import ChatType
 from telegram.ext import ContextTypes
 
 from babciobot.bot.status import collect_status
+from babciobot.coach.messages import ask_for_reason, thank_you
+from babciobot.coach.persona import DEFAULT_COACH_LANGUAGE
 from babciobot.config import Config
+from babciobot.db.error_reports import record_error_report
+from babciobot.db.schema import connect
 
 log = logging.getLogger(__name__)
 
@@ -257,6 +261,62 @@ async def echo_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     await message.reply_text(reply)
 
 
+def record_report(config: Config, learner_slug: str, reason: str) -> int:
+    """Store one flagged set row on its own short-lived connection and return its id.
+
+    Synchronous on purpose: the handler runs it with :func:`asyncio.to_thread` so a locked
+    database never stalls long polling.
+    """
+    conn = connect(config.storage.db_path)
+    try:
+        report = record_error_report(conn, learner_slug=learner_slug, reason=reason)
+    finally:
+        conn.close()
+    return report.id
+
+
+async def zglos_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle ``/zglos <reason>``: store the report in the flagged set, DM only.
+
+    Usable any time, in a talk or not (PRD 0001 decision 8). No LLM call: the learner gets
+    one short thank-you in her coach language. With no reason, the bot asks for one and
+    stores nothing.
+    """
+    config = _config_of(context)
+    gated = _gate(update, config)
+    if gated is None:
+        return
+    chat_id, chat_type = gated
+    message = update.effective_message
+    if message is None:
+        return
+    if chat_type != ChatType.PRIVATE:
+        await message.reply_text(_GROUP_NUDGE)
+        return
+
+    learner = config.learner_for_chat(chat_id)
+    language = learner.coach_language if learner else DEFAULT_COACH_LANGUAGE
+    args = getattr(context, "args", None) or ()
+    reason = " ".join(str(part) for part in args).strip()
+    if not reason:
+        log.info("zglos without a reason chat_id=%s", chat_id)
+        await message.reply_text(ask_for_reason(language))
+        return
+
+    if learner is None:
+        log.warning("zglos from an unregistered DM chat_id=%s; storing as 'unknown'", chat_id)
+    learner_slug = learner.key if learner else "unknown"
+    report_id = await asyncio.to_thread(record_report, config, learner_slug, reason)
+    log.info(
+        "zglos stored chat_id=%s learner=%s report_id=%s chars=%d",
+        chat_id,
+        learner_slug,
+        report_id,
+        len(reason),
+    )
+    await message.reply_text(thank_you(language))
+
+
 async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Log any unhandled handler exception instead of letting it die silently."""
     log.exception("unhandled error while processing update: %s", context.error)
@@ -274,4 +334,5 @@ __all__ = [
     "start_command",
     "status_command",
     "strip_bot_mention",
+    "zglos_command",
 ]

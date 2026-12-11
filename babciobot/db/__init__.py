@@ -7,6 +7,7 @@ schema itself is pedagogy-agnostic by design; see :mod:`babciobot.db.schema`.
 
 from __future__ import annotations
 
+from babciobot.db.error_reports import ErrorReport, get_error_report, record_error_report
 from babciobot.db.schema import (
     SCHEMA_VERSION,
     TABLES,
@@ -19,12 +20,15 @@ from babciobot.db.schema import (
 )
 
 __all__ = [
+    "ErrorReport",
     "SCHEMA_VERSION",
     "TABLES",
     "SchemaError",
     "Table",
     "connect",
+    "get_error_report",
     "init_db",
+    "record_error_report",
     "schema_version",
     "utc_now_iso",
 ]

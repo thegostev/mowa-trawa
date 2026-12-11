@@ -9,6 +9,7 @@ started by small entry-point scripts that an outside scheduler runs.
 
 Built so far: LLM client with a call log, config skeleton, long-polling Telegram app
 with echo + `/status`, SQLite core schema, training-material and coaching-talk storage,
+three-sentence flashcards with spoilers and a second-model check, `/zglos` error reports,
 a verified golden set of Polish corrections, and a model benchmark harness.
 
 ## Config and privacy
@@ -80,10 +81,10 @@ the Mac — that is a deliberate choice, not a stopgap.
 
 ## Run a mode (Apple Shortcuts — ADR 0001)
 
-A mode is one learning activity (template today; flashcards, picture and presentation
-later). Each run is one command: it reads `config.toml`, makes one training material,
-delivers it, and exits. **The bot never schedules anything itself**; Apple Shortcuts does,
-through its "Run Shell Script" action. See
+A mode is one learning activity (template and three-sentence flashcards today; picture
+and presentation later). Each run is one command: it reads `config.toml`, makes one
+training material, delivers it, and exits. **The bot never schedules anything itself**;
+Apple Shortcuts does, through its "Run Shell Script" action. See
 `docs/adr/0001-modes-run-from-an-outside-scheduler.md`.
 
 In the Shortcut, add **Run Shell Script**, set Shell to `/bin/bash`, and paste one line:
@@ -104,6 +105,8 @@ Run it by hand the same way:
 bin/run-mode template              # one real run; exit 0 = success, non-zero = failure
 bin/run-mode template --dry-run    # build and print; stores and sends nothing
 bin/run-mode template --config /path/to/config.toml
+bin/run-mode flashcards            # 3 Ukrainian sentences, Polish under spoilers
+bin/run-mode flashcards --dry-run  # still calls both models, prints the checked pairs
 bin/run-mode heartbeat             # weekly liveness post; stores no material
 ```
 
@@ -158,6 +161,10 @@ Reports, in one message: uptime and start time; every configured chat id plus th
 chat you asked from (and a loud line if none are configured yet); whether the SQLite
 database is reachable and how many tables it has; the model ids currently in use; the log
 file path.
+
+`/zglos <reason>` in a DM stores a report that the bot's Polish was wrong in the
+`error_reports` table (the flagged set), with the open talk and material when there is one.
+It works any time, in a talk or not, and makes no LLM call.
 
 ## Running as a launchd service (LAG-261)
 
@@ -232,6 +239,9 @@ runtime, and the `.gitignore` is anchored to the repo root to keep them tracked.
 | `env_path` | `[secrets]` | Where `OLLAMA_API_KEY` and `TELEGRAM_BOT_TOKEN` are loaded from. |
 | `db_path` | `[storage]` | The SQLite database location. Defaults outside the vault (`~/Projects/babciobot/data/`). |
 | `correction` / `grading` | `[models]` | Per-job model choice. |
+| `flashcards_generate` / `flashcards_check` | `[models]` | Writer and second checker for flashcards; must be different models. |
+| `count` / `min_words` / `max_words` | `[modes.flashcards]` | Sentences per material and the Ukrainian word range. |
+| `writer_model` / `checker_model` | `[modes.flashcards]` | Optional per-mode override of the two model ids. |
 | `token_env_var` | `[telegram]` | Name of the env/`.env` key holding the bot token. |
 | `bot_username` | `[telegram]` | Used to detect @mentions in the group. |
 | `poll_interval_seconds` / `poll_timeout_seconds` | `[telegram]` | Long-polling cadence. |
@@ -241,9 +251,10 @@ runtime, and the `.gitignore` is anchored to the repo root to keep them tracked.
 | `dir` / `level` / `max_bytes` / `backup_count` | `[logs]` | Rotating log files. |
 | `enabled` | `[modes.<name>]` | Switch one mode on/off. `false` = run exits 0 and does nothing. |
 
-There are deliberately **no word-count knobs**: TELC publishes no word count for the
-writing task (T-11), so the state exam's 30-35 / 165-175 numbers are gone rather than
-carried over wrong.
+There are deliberately **no word-count knobs for the telc writing task**: TELC publishes no
+word count for the writing task (T-11), so the state exam's 30-35 / 165-175 numbers are gone
+rather than carried over wrong. The flashcards range above is a content knob, not a
+writing-task one.
 
 ## Repo + secrets layout
 
