@@ -56,10 +56,11 @@ layers below it, never above or sideways unless listed:
 `tests/unit/test_layers.py` enforces it.
 
 **Exists today:** `babciobot/` has `bot/`, `db/`, `llm/`, `materials/`, `coach/`,
-`modes/`, `cli/`, `images/`, plus `config.py`
+`modes/`, `cli/`, `images/`, `delivery/`, `speech/`, plus `config.py`
 and `golden.py` at package root. `scripts/benchmark/` is the model benchmark (golden set
-+ telc rubric), `scripts/correct.py` a one-off correction CLI. `core/`, `delivery/` and
-`speech/` do not exist yet; `prompts/` holds the coach persona (LAG-1172).
++ telc rubric), `scripts/spike/voice_smoke.py` is the LAG-1200 voice handoff probe, and
+`scripts/correct.py` a one-off correction CLI. `core/` does not exist yet; `prompts/`
+holds the coach persona (LAG-1172) and the mode prompts.
 `materials/` is the repository for training material and coaching talk; it replaced the
 retired `session/` package, which LAG-1168 removed.
 
