@@ -61,6 +61,13 @@ coach_language = "uk"
 display_name = "Piotr"
 coach_language = "uk"  # default Ukrainian
 
+[coach]
+# Minutes of silence after which an open coaching talk is closed (ADR 0003). The close is
+# lazy: nothing happens at the mark; the next DM sees the talk is stale and closes it then,
+# so the bot never sends on its own. Tapping the Work button on that material again reopens
+# the talk with its history.
+talk_idle_minutes = 60
+
 [logs]
 # Rotating log files — launchd (FYR-184) tails these; stdout alone is not enough for a
 # service running unattended. Relative paths resolve against the repo root.
