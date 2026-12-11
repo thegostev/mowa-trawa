@@ -36,9 +36,10 @@ def test_loads_real_config_toml():
     # not asserted here to keep the unit test offline and non-brittle).
     assert cfg.models.get("correction")
     assert cfg.models.get("grading")
-    # db_path resolves to an absolute path under the repo root.
+    # db_path resolves to an absolute path, and never inside the synced vault.
     assert cfg.storage.db_path.is_absolute()
     assert cfg.storage.db_path.name == "babciobot.db"
+    assert not cfg.storage.db_path.is_relative_to(REPO_ROOT)
 
 
 def test_missing_file_raises(tmp_path):
@@ -88,6 +89,17 @@ def test_relative_db_path_resolves_against_repo_root(tmp_path):
     )
     cfg = load_config(path, load_secrets=False)
     assert cfg.storage.db_path == path.parent / "logs" / "calls.db"
+
+
+def test_tilde_db_path_expands_outside_the_repo(tmp_path):
+    """The shipped default uses "~" so the SQLite file stays out of the synced vault."""
+    path = _write(
+        tmp_path / "c.toml",
+        "[llm]\nbase_url='x'\ntimeout_seconds=1\nmax_retries=0\nretry_backoff_seconds=0.0\n"
+        "[storage]\ndb_path='~/babciobot/calls.db'\n",
+    )
+    cfg = load_config(path, load_secrets=False)
+    assert cfg.storage.db_path == Path("~/babciobot/calls.db").expanduser()
 
 
 def test_load_dotenv_sets_missing_var_and_respects_existing(tmp_path, monkeypatch):

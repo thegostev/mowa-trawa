@@ -17,8 +17,10 @@ retry_backoff_seconds = 1.0
 env_path = "~/Projects/babciobot/.env"
 
 [storage]
-# SQLite llm_calls log. Relative paths resolve against the repo root.
-db_path = "data/babciobot.db"
+# SQLite database. Keep it OUTSIDE the synced vault: WAL files change on every write and
+# a notes sync (iCloud/Obsidian) can corrupt them. "~" is expanded; relative paths resolve
+# against the repo root.
+db_path = "~/Projects/babciobot/data/babciobot.db"
 
 [models]
 # Per-job model choice — the correctness escape hatch. T-08 re-benchmarks these.

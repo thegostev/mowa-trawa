@@ -16,7 +16,9 @@ a verified golden set of Polish corrections, and a model benchmark harness.
 `config.example.toml` is the committed template with fake values. Copy it to
 `config.toml` (gitignored) and put real learner names, chat ids and dates there.
 Secrets (bot token, API keys) live in a `.env` file outside the repo. Nothing
-personal goes into git.
+personal goes into git. The SQLite database also lives outside the repo and vault
+(`~/Projects/babciobot/data/` by default): WAL files change on every write, and a
+notes sync can corrupt them.
 
 ## Repo layout
 
@@ -46,6 +48,7 @@ babciobot/
 │   └── run-mode           # one-line mode wrapper; Apple Shortcuts calls this (ADR 0001)
 ├── data/
 │   └── golden/            # the verified golden set (FYR-193) — committed source data
+│                          # (the live DB is outside the vault; benchmark I/O also lands here)
 ├── logs/                  # rotating bot logs (gitignored)
 ├── docs/                  # core-schema.md, llm-calls-schema.md, launchd-service.md
 └── tests/unit/            # offline tests: no network, no token, Telegram mocked
@@ -227,7 +230,7 @@ runtime, and the `.gitignore` is anchored to the repo root to keep them tracked.
 | `max_retries` | `[llm]` | Retries for transport + JSON-validation failures. |
 | `retry_backoff_seconds` | `[llm]` | Sleep between retries. |
 | `env_path` | `[secrets]` | Where `OLLAMA_API_KEY` and `TELEGRAM_BOT_TOKEN` are loaded from. |
-| `db_path` | `[storage]` | The SQLite database location. |
+| `db_path` | `[storage]` | The SQLite database location. Defaults outside the vault (`~/Projects/babciobot/data/`). |
 | `correction` / `grading` | `[models]` | Per-job model choice. |
 | `token_env_var` | `[telegram]` | Name of the env/`.env` key holding the bot token. |
 | `bot_username` | `[telegram]` | Used to detect @mentions in the group. |

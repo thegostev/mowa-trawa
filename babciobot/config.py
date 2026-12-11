@@ -71,7 +71,7 @@ class SecretsConfig:
 class StorageConfig:
     """Where the SQLite ``llm_calls`` log lives."""
 
-    db_path: Path  # absolute, resolved against the repo root
+    db_path: Path  # absolute; "~" expanded, relative paths resolved against the repo root
 
 
 @dataclass(frozen=True)
@@ -537,7 +537,9 @@ def load_config(
     secrets = SecretsConfig(env_path=Path(str(secrets_raw.get("env_path", ""))).expanduser())
 
     storage_raw = raw.get("storage", {})
-    db_path = Path(str(storage_raw.get("db_path", "data/babciobot.db")))
+    db_path = Path(
+        str(storage_raw.get("db_path", "~/Projects/babciobot/data/babciobot.db"))
+    ).expanduser()
     if not db_path.is_absolute():
         db_path = repo_root / db_path
     storage = StorageConfig(db_path=db_path)
