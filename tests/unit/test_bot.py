@@ -29,6 +29,7 @@ from babciobot.coach.messages import (
 )
 from babciobot.db import SCHEMA_VERSION, connect, schema_version
 from babciobot.db.learners import ensure_learner
+from babciobot.delivery.markdown import markdown_to_html
 from babciobot.llm import LlmClientError
 from babciobot.materials import MaterialsRepository
 from babciobot.speech import SpeechNumbers, TranscriberBusy
@@ -315,7 +316,9 @@ async def test_pronunciation_hint_is_a_separate_labeled_message(
 
     assert update.effective_message.replies == [
         "Poprawka: Opisuję zdjęcie.",
-        pronunciation_coach("Pracuj nad końcówką -ę.", "uk"),
+        markdown_to_html(
+            pronunciation_coach("Pracuj nad końcówką -ę.", "uk")
+        ),
     ]
 
 

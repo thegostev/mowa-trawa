@@ -491,8 +491,11 @@ async def voice_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         await _send_coach_reply(message, reply, chat_id=chat_id)
         hint = await hint_task
         if hint:
-            # A separate message on purpose: the hint is not the coach's answer.
-            await message.reply_text(pronunciation_coach(hint, language))
+            # A separate message on purpose: the hint is not the coach's answer. It goes
+            # through the same Markdown -> Telegram HTML path, with the same fallback.
+            await _send_coach_reply(
+                message, pronunciation_coach(hint, language), chat_id=chat_id
+            )
             log.info("pronunciation hint sent chat_id=%s chars=%d", chat_id, len(hint))
     finally:
         shutil.rmtree(temp_dir, ignore_errors=True)
