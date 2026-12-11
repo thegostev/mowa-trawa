@@ -203,3 +203,26 @@ def test_main_missing_config_exits_one(tmp_path: Path, capsys: Any) -> None:
     code = run_mode.main(["--config", str(tmp_path / "nope.toml"), "template"])
     assert code == 1
     assert "config" in capsys.readouterr().err.lower()
+
+
+def test_mode_log_never_records_the_bot_token(tmp_config: Any) -> None:
+    """httpx logs each request URL at INFO, and a Telegram URL holds the bot token.
+
+    The mode runner must quiet httpx like the long-running bot does, so a mode run
+    never writes ``/bot<token>/`` into logs/babciobot.log (LAG-1166 live check).
+    """
+    import logging
+
+    secret = "123456:SECRET-token_value"
+    root = logging.getLogger()
+    stale = [h for h in root.handlers if getattr(h, "name", None) == run_mode._HANDLER_TAG]
+    for handler in stale:  # an earlier test's file handler would point at its own tmp dir
+        root.removeHandler(handler)
+    log_path = run_mode._configure_logging(tmp_config)
+    logging.getLogger("httpx").info(
+        'HTTP Request: POST https://api.telegram.org/bot%s/sendMessage "HTTP/1.1 200 OK"', secret
+    )
+    for handler in root.handlers:
+        handler.flush()
+    assert log_path.exists()
+    assert secret not in log_path.read_text(encoding="utf-8")

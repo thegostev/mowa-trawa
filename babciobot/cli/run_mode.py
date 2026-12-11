@@ -76,6 +76,9 @@ def _configure_logging(config: Config) -> Path:
         handler.name = _HANDLER_TAG
         handler.setFormatter(logging.Formatter(_FORMAT))
         root.addHandler(handler)
+    # httpx logs every request URL at INFO, and a Telegram Bot API URL carries the bot
+    # token (/bot<token>/...). Keep it at WARNING, as bot/logging_setup.py does.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     return log_path
 
 
