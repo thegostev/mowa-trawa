@@ -86,6 +86,21 @@ class BrokenMode:
         return None
 
 
+class LoudMode:
+    """A mode whose exception text is long and multi-line, like a provider error body."""
+
+    name = "loud"
+    produces_material = True
+
+    def build(self, ctx: Any) -> MaterialDraft:
+        """Fail with a message that must not reach the group verbatim."""
+        raise RuntimeError("first line of the failure\n" + "x" * 500)
+
+    def on_reply(self, talk: Any, text: str) -> str | None:
+        """Never called in this test."""
+        return None
+
+
 class SeriesMode:
     """A mode whose material is posted as one message per part."""
 
@@ -380,6 +395,23 @@ def test_build_failure_exits_one_and_notifies(tmp_config: Any, monkeypatch: Any,
     assert poster.posts == []
     assert any("build exploded" in message for message in poster.errors)
     assert "FAILED" in capsys.readouterr().out
+
+
+def test_failure_notice_is_one_bounded_line(tmp_config: Any, monkeypatch: Any) -> None:
+    """The group gets a pointer, not a provider's raw multi-line error body."""
+    monkeypatch.setattr(run_mode, "get_mode", lambda name: LoudMode())
+    poster = FakePoster()
+
+    code = run_mode.run(
+        "loud", tmp_config, store=FakeStore(), poster=poster, clock=FixedClock()
+    )
+
+    assert code == 1
+    notice = poster.errors[0]
+    assert "\n" not in notice
+    assert "first line of the failure" in notice
+    assert notice.endswith("…")
+    assert len(notice) <= run_mode.MAX_NOTICE_CHARS + 40
 
 
 def test_unknown_mode_exits_one_and_lists_known_modes(tmp_config: Any) -> None:
