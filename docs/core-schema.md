@@ -127,8 +127,9 @@ old `sessions` table was reaching for, cut down to what a conversation needs: wh
 what, when it started, when it was last active, and whether it is closed. There is no
 scheduled slot, no timeout sweep, no missed-occurrence state.
 
-The partial unique index makes the Work button idempotent: tapping it twice reuses the
-open talk, while a closed talk allows a fresh one later. `ON DELETE CASCADE` means a
+The partial unique index keeps the Work button harmless: a learner/material pair cannot
+have two open talks, and `open_talk` reopens the closed one instead of adding a row, so
+its history survives (ADR 0003). `ON DELETE CASCADE` means a
 deleted learner or material takes its talks with it, which is right — a talk has no
 meaning without both.
 

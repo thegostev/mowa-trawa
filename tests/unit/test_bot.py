@@ -19,6 +19,7 @@ from babciobot.bot.app import build_application, init_database, log_startup_stat
 from babciobot.bot.logging_setup import configure_logging
 from babciobot.bot.status import check_database, collect_status
 from babciobot.db import SCHEMA_VERSION, connect, schema_version
+from babciobot.materials import MaterialsRepository
 from tests.unit.conftest import make_config
 
 PRIVATE = "private"
@@ -52,13 +53,17 @@ def make_update(text: str, *, chat_id: int, chat_type: str, reply_to_bot: bool =
     )
 
 
-def make_context(config: Any, started_at: datetime | None = None) -> Any:
-    """Build a fake CallbackContext exposing only ``application.bot_data``."""
+def make_context(
+    config: Any, started_at: datetime | None = None, *, args: tuple[str, ...] = ()
+) -> Any:
+    """Build a fake CallbackContext exposing only ``application.bot_data`` and ``args``."""
     bot_data = {
         handlers.CONFIG_KEY: config,
         handlers.STARTED_AT_KEY: started_at or datetime.now(tz=UTC),
     }
-    return SimpleNamespace(application=SimpleNamespace(bot_data=bot_data), error=None)
+    return SimpleNamespace(
+        application=SimpleNamespace(bot_data=bot_data), error=None, args=list(args)
+    )
 
 
 # --------------------------------------------------------------------------- gating
@@ -216,6 +221,111 @@ async def test_start_reports_the_chat_id(tmp_config):
     assert "555" in text
     # The retired vocabulary must not come back through the handshake text.
     assert "sesje" not in text and "T-07" not in text
+
+
+def test_parse_start_material_reads_the_work_button_payload():
+    assert handlers.parse_start_material(("m7",)) == 7
+    assert handlers.parse_start_material(()) is None
+    assert handlers.parse_start_material(("7",)) is None
+    assert handlers.parse_start_material(("m7x",)) is None
+
+
+def _posted_material(config: Any) -> int:
+    """Initialise the database and store one flashcards material; return its id."""
+    init_database(config)
+    conn = connect(config.storage.db_path)
+    try:
+        material = MaterialsRepository(conn).create(
+            mode="flashcards",
+            group_slug="ania-piotr",
+            content_json="{}",
+            answer_key_json=None,
+            now_iso="2026-12-10T09:00:00+00:00",
+        )
+    finally:
+        conn.close()
+    return material.id
+
+
+def _talks(config: Any) -> list[sqlite3.Row]:
+    """Return every talks row, oldest first."""
+    conn = connect(config.storage.db_path)
+    try:
+        return conn.execute("SELECT id, material_id, closed_at FROM talks ORDER BY id").fetchall()
+    finally:
+        conn.close()
+
+
+async def _tap_work_button(config: Any, material_id: int, *, chat_id: int = 111111) -> Any:
+    """Send the Work button's ``/start m<id>`` payload as one learner."""
+    update = make_update(f"/start m{material_id}", chat_id=chat_id, chat_type=PRIVATE)
+    await handlers.start_command(
+        update, make_context(config, args=(f"m{material_id}",))
+    )
+    return update
+
+
+@pytest.mark.asyncio
+async def test_start_with_a_material_opens_the_talk_and_names_it(configured_config):
+    """The Work button opens the talk with no questions asked, in one short line."""
+    material_id = _posted_material(configured_config)
+
+    update = await _tap_work_button(configured_config, material_id)
+
+    talks = _talks(configured_config)
+    assert len(talks) == 1 and talks[0]["material_id"] == material_id
+    assert talks[0]["closed_at"] is None
+    reply = update.effective_message.replies[0]
+    assert f"#{material_id}" in reply
+    assert "флешкартки" in reply  # coach language: Ukrainian by default
+
+
+@pytest.mark.asyncio
+async def test_the_same_work_button_twice_reopens_the_same_talk(configured_config):
+    """Tapping again brings the talk back with its history: one row, still open."""
+    material_id = _posted_material(configured_config)
+
+    await _tap_work_button(configured_config, material_id)
+    await _tap_work_button(configured_config, material_id)
+
+    assert len(_talks(configured_config)) == 1
+
+
+@pytest.mark.asyncio
+async def test_another_materials_work_button_moves_the_open_talk(configured_config):
+    """A learner has at most one open talk (ADR 0003)."""
+    first = _posted_material(configured_config)
+    second = _posted_material(configured_config)
+
+    await _tap_work_button(configured_config, first)
+    await _tap_work_button(configured_config, second)
+
+    talks = _talks(configured_config)
+    assert [row["material_id"] for row in talks] == [first, second]
+    assert talks[0]["closed_at"] is not None
+    assert talks[1]["closed_at"] is None
+
+
+@pytest.mark.asyncio
+async def test_start_with_an_unknown_material_opens_no_talk(configured_config):
+    init_database(configured_config)
+
+    update = await _tap_work_button(configured_config, 999)
+
+    assert _talks(configured_config) == []
+    assert "Не бачу" in update.effective_message.replies[0]
+
+
+@pytest.mark.asyncio
+async def test_plain_start_never_falls_back_to_the_latest_material(configured_config):
+    """A DM with no Work button tap gets the handshake, not the newest material."""
+    _posted_material(configured_config)
+
+    update = make_update("/start", chat_id=111111, chat_type=PRIVATE)
+    await handlers.start_command(update, make_context(configured_config))
+
+    assert _talks(configured_config) == []
+    assert "111111" in update.effective_message.replies[0]
 
 
 # --------------------------------------------------------------------------- /status

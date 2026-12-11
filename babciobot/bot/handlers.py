@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from functools import lru_cache
 from typing import Any
@@ -31,11 +32,17 @@ from telegram.constants import ChatType
 from telegram.ext import ContextTypes
 
 from babciobot.bot.status import collect_status
-from babciobot.coach.messages import ask_for_reason, thank_you
+from babciobot.coach.messages import (
+    ask_for_reason,
+    talk_opened,
+    thank_you,
+    unknown_material,
+)
 from babciobot.coach.persona import DEFAULT_COACH_LANGUAGE
-from babciobot.config import Config
+from babciobot.config import Config, LearnerConfig
 from babciobot.db.error_reports import record_error_report
 from babciobot.db.schema import connect
+from babciobot.materials.opening import OpenedTalk, open_material_talk
 
 log = logging.getLogger(__name__)
 
@@ -45,6 +52,9 @@ STARTED_AT_KEY = "started_at"
 
 # The group is not where drills happen; every group reply says so once.
 _GROUP_NUDGE = "Ćwiczenia robimy na priv — napisz do mnie w DM."
+
+# The Work button's deep link payload: ``?start=m<material_id>`` (delivery builds it).
+_START_MATERIAL = re.compile(r"^m(\d+)$")
 
 
 def is_bootstrap_mode(config: Config) -> bool:
@@ -213,23 +223,95 @@ async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     await message.reply_text(report.as_text(current_chat_id=chat_id))
 
 
-async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Answer ``/start`` — the DM handshake T-03 needs, and it prints the chat id.
+def parse_start_material(args: Sequence[str]) -> int | None:
+    """Return the material id carried by a Work button tap, or None.
 
-    Telegram only lets a bot DM a user who started it, so this is the step that makes the
-    group + private-DMs topology work; printing the chat id is what FYR-180 captures.
+    Telegram delivers ``?start=m<material_id>`` as the first ``/start`` argument; anything
+    else (a plain ``/start``, a hand-typed payload) is not a Work button tap.
+
+    Args:
+        args: ``context.args`` of the ``/start`` command.
+    """
+    if not args:
+        return None
+    match = _START_MATERIAL.match(str(args[0]).strip())
+    return int(match.group(1)) if match is not None else None
+
+
+def open_talk_from_start(
+    config: Config, learner: LearnerConfig, material_id: int
+) -> OpenedTalk | None:
+    """Open or reopen the talk for one Work button tap and return it.
+
+    Synchronous on purpose: the handler runs it with :func:`asyncio.to_thread` so a locked
+    database never stalls long polling. Returns None when no material has that id; then
+    nothing is written.
+
+    Args:
+        config: Loaded config holding ``storage.db_path``.
+        learner: The DM's learner, resolved from the chat id.
+        material_id: Id from the deep link payload.
+    """
+    conn = connect(config.storage.db_path)
+    try:
+        return open_material_talk(
+            conn,
+            learner_slug=learner.key,
+            learner_display_name=learner.display_name,
+            material_id=material_id,
+        )
+    finally:
+        conn.close()
+
+
+async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Answer ``/start`` — the Work button taps into a talk, anything else is a handshake.
+
+    ``/start m<material_id>`` is the Work button (ADR 0003): it opens or reopens the talk
+    for that material with no questions asked and says in one short line what the talk is
+    about. A plain ``/start`` still prints the chat id — the handshake that captures ids.
     """
     config = _config_of(context)
     gated = _gate(update, config)
     if gated is None:
         return
-    chat_id, _ = gated
+    chat_id, chat_type = gated
     learner = config.learner_for_chat(chat_id)
     who = learner.display_name if learner else "nieznany rozmówca"
     log.info("start received chat_id=%s learner=%s", chat_id, who)
     message = update.effective_message
     if message is None:
         return
+
+    material_id = parse_start_material(getattr(context, "args", None) or ())
+    if material_id is not None and chat_type == ChatType.PRIVATE and learner is not None:
+        opened = await asyncio.to_thread(
+            open_talk_from_start, config, learner, material_id
+        )
+        if opened is None:
+            log.info(
+                "work button for unknown material_id=%s chat_id=%s learner=%s",
+                material_id,
+                chat_id,
+                learner.key,
+            )
+            await message.reply_text(unknown_material(learner.coach_language))
+            return
+        log.info(
+            "work button opened talk_id=%s material_id=%s learner=%s",
+            opened.talk.id,
+            opened.material.id,
+            learner.key,
+        )
+        await message.reply_text(
+            talk_opened(
+                material_id=opened.material.id,
+                mode=opened.material.mode,
+                coach_language=learner.coach_language,
+            )
+        )
+        return
+
     await message.reply_text(
         f"Cześć! Tu Babcia (@{config.telegram.bot_username}).\n"
         f"Chat id: {chat_id}\n"
@@ -331,6 +413,8 @@ __all__ = [
     "is_addressed_to_bot",
     "is_bootstrap_mode",
     "on_error",
+    "open_talk_from_start",
+    "parse_start_material",
     "start_command",
     "status_command",
     "strip_bot_mention",

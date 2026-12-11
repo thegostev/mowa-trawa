@@ -107,28 +107,6 @@ def test_get_round_trips_the_material(repo):
     assert repo.get(created.id) == created
 
 
-def test_latest_returns_the_newest_material(repo):
-    repo.create(
-        mode="flashcards",
-        group_slug="ania-piotr",
-        content_json="{}",
-        answer_key_json=None,
-        now_iso="2026-12-09T08:00:00+00:00",
-    )
-    newest = repo.create(
-        mode="picture",
-        group_slug="ania-piotr",
-        content_json="{}",
-        answer_key_json=None,
-        now_iso="2026-12-10T08:00:00+00:00",
-    )
-    assert repo.latest() == newest
-
-
-def test_latest_returns_none_when_nothing_was_created(repo):
-    assert repo.latest() is None
-
-
 def test_mark_posted_stamps_the_group_message_and_time(repo):
     material = repo.create(
         mode="flashcards", group_slug="ania-piotr", content_json="{}", answer_key_json=None, now_iso=utc_now_iso()
@@ -296,13 +274,13 @@ def test_get_talk_returns_none_for_unknown_id(repo):
 
 def test_find_talk_returns_the_newest_talk_for_the_pair(repo, learner_id):
     material = _material(repo)
-    first = repo.open_talk(learner_id=learner_id, material_id=material.id, now_iso="2026-12-10T09:00:00+00:00")
-    repo.close_talk(first.id, now_iso="2026-12-10T10:00:00+00:00")
-    second = repo.open_talk(learner_id=learner_id, material_id=material.id, now_iso="2026-12-10T11:00:00+00:00")
+    talk = repo.open_talk(learner_id=learner_id, material_id=material.id, now_iso="2026-12-10T09:00:00+00:00")
+    repo.close_talk(talk.id, now_iso="2026-12-10T10:00:00+00:00")
+    reopened = repo.open_talk(learner_id=learner_id, material_id=material.id, now_iso="2026-12-10T11:00:00+00:00")
 
     found = repo.find_talk(learner_id=learner_id, material_id=material.id)
-    assert found == second
-    assert repo.get_talk(first.id).closed_at == "2026-12-10T10:00:00+00:00"
+    assert found == reopened
+    assert reopened.id == talk.id
 
 
 def test_find_talk_returns_none_when_the_learner_never_opened_it(repo, learner_id):
@@ -324,12 +302,42 @@ def test_touch_talk_ignores_unknown_or_closed_talks(repo, learner_id):
     assert repo.touch_talk(talk.id, now_iso=utc_now_iso()) is False
 
 
-def test_close_talk_then_open_again_starts_a_new_talk(repo, learner_id):
+def test_close_talk_then_open_again_reopens_the_same_talk(repo, learner_id):
+    """The Work button on an old material brings its full history back (ADR 0003)."""
     material = _material(repo)
     first = repo.open_talk(learner_id=learner_id, material_id=material.id, now_iso="2026-12-10T09:00:00+00:00")
     assert repo.close_talk(first.id, now_iso="2026-12-10T10:00:00+00:00") is True
     assert repo.close_talk(first.id, now_iso="2026-12-10T10:05:00+00:00") is False
 
-    second = repo.open_talk(learner_id=learner_id, material_id=material.id, now_iso="2026-12-10T11:00:00+00:00")
+    reopened = repo.open_talk(learner_id=learner_id, material_id=material.id, now_iso="2026-12-10T11:00:00+00:00")
+    assert reopened.id == first.id
+    assert reopened.closed_at is None
+    assert reopened.started_at == first.started_at
+    assert reopened.last_active_at == "2026-12-10T11:00:00+00:00"
+
+
+def test_open_talk_closes_the_learners_other_open_talk(repo, learner_id):
+    """At most one open talk per learner: another material's button closes the current one."""
+    first_material = _material(repo)
+    second_material = _material(repo)
+    first = repo.open_talk(learner_id=learner_id, material_id=first_material.id, now_iso="2026-12-10T09:00:00+00:00")
+    second = repo.open_talk(learner_id=learner_id, material_id=second_material.id, now_iso="2026-12-10T09:30:00+00:00")
+
     assert second.id != first.id
+    still_open = repo.get_talk(first.id)
+    assert still_open is not None and still_open.closed_at == "2026-12-10T09:30:00+00:00"
     assert second.closed_at is None
+
+
+def test_reopening_an_old_material_closes_the_current_talk(repo, learner_id):
+    """Tapping an old material's Work button moves the one open talk, history included."""
+    old_material = _material(repo)
+    new_material = _material(repo)
+    old = repo.open_talk(learner_id=learner_id, material_id=old_material.id, now_iso="2026-12-10T09:00:00+00:00")
+    repo.close_talk(old.id, now_iso="2026-12-10T09:10:00+00:00")
+    current = repo.open_talk(learner_id=learner_id, material_id=new_material.id, now_iso="2026-12-10T10:00:00+00:00")
+
+    reopened = repo.open_talk(learner_id=learner_id, material_id=old_material.id, now_iso="2026-12-10T11:00:00+00:00")
+
+    assert reopened.id == old.id and reopened.closed_at is None
+    assert repo.get_talk(current.id).closed_at == "2026-12-10T11:00:00+00:00"

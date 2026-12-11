@@ -1,4 +1,4 @@
-"""Tests for the delivery module: three kinds, the Discuss button, the store, dry-run.
+"""Tests for the delivery module: three kinds, the Work button, the store, dry-run.
 
 No test here opens a socket: the Sender is a fake and the material store is a fake.
 """
@@ -59,8 +59,8 @@ def _button(sender: FakeSender) -> Any:
     return markup.inline_keyboard[0][0]
 
 
-def test_post_text_escapes_html_and_adds_the_discuss_button(tmp_config: Any) -> None:
-    """Plain text is HTML-escaped, sent to the group, and carries the Discuss deep link."""
+def test_post_text_escapes_html_and_adds_the_work_button(tmp_config: Any) -> None:
+    """Plain text is HTML-escaped, sent to the group, and carries the Заряджай deep link."""
     sender = FakeSender()
     result = _delivery(tmp_config, sender=sender).post_text(7, "Cześć <Ania> & Piotr")
 
@@ -68,14 +68,14 @@ def test_post_text_escapes_html_and_adds_the_discuss_button(tmp_config: Any) -> 
     assert sender.calls[0]["parse_mode"] == "HTML"
     assert sender.calls[0]["text"] == "Cześć &lt;Ania&gt; &amp; Piotr"
     button = _button(sender)
-    assert button.text == "💬 Discuss"
+    assert button.text == "Заряджай"
     assert button.url == "https://t.me/babciobot?start=m7"
     assert result.message_id == 101
     assert result.kind == "text" and result.material_id == 7
 
 
 def test_post_photo_sends_the_file_with_an_escaped_caption(tmp_config: Any, tmp_path: Path) -> None:
-    """A photo is sent with its caption and the same Discuss button."""
+    """A photo is sent with its caption and the same Work button."""
     photo = tmp_path / "scene.png"
     photo.write_bytes(b"not really a png")
     sender = FakeSender()
@@ -137,7 +137,7 @@ def test_post_spoiler_series_sends_one_message_per_part(tmp_config: Any) -> None
 def test_post_spoiler_series_puts_the_button_only_on_the_last_message(
     tmp_config: Any,
 ) -> None:
-    """One Work button per card: the last message carries the Discuss deep link."""
+    """One Work button per card: the last message carries the Заряджай deep link."""
     sender = FakeSender()
     result = _delivery(tmp_config, sender=sender).post_spoiler_series(9, _parts())
 

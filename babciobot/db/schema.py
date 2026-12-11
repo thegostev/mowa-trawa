@@ -94,9 +94,9 @@ CREATE TABLE IF NOT EXISTS materials (
 # --- talks ------------------------------------------------------------------------
 # One learner talking about one training material in a private chat. A talk replaces the
 # old "session" row: it has a start, a last activity, and an optional close, and nothing
-# about the learner's schedule. The partial unique index makes the Discuss button
-# idempotent: tapping it twice reuses the open talk, while a closed talk allows a fresh
-# one later.
+# about the learner's schedule. The partial unique index keeps the Work button harmless:
+# a learner/material pair cannot have two open talks, and ``open_talk`` reopens the closed
+# one instead of adding a row, so its history survives (ADR 0003).
 CREATE_TALKS_SQL = """
 CREATE TABLE IF NOT EXISTS talks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -210,7 +210,8 @@ TABLES: tuple[Table, ...] = (
         ),
         why=(
             "One learner talking about one training material in a DM. The partial unique "
-            "index reuses an open talk when the Discuss button is tapped twice."
+            "index keeps a double Work button tap harmless; open_talk reopens a closed "
+            "talk instead of adding a row."
         ),
     ),
     Table(

@@ -127,7 +127,7 @@ class MaterialStore(Protocol):
     """Where a run's material is persisted before delivery."""
 
     def save(self, material: MaterialDraft) -> int:
-        """Persist the material and return its id (the Discuss button needs it)."""
+        """Persist the material and return its id (the Work button needs it)."""
 
     def mark_posted(self, material_id: int) -> None:
         """Record that delivery succeeded, so a retry does not double-post."""
@@ -140,7 +140,7 @@ class Poster(Protocol):
         """Send the material to the group."""
 
     def post_report(self, report: ReportDraft) -> None:
-        """Send a mode's short report to the group (no material, no Discuss button)."""
+        """Send a mode's short report to the group (no material, no Work button)."""
 
     def post_error(self, message: str) -> None:
         """Send a short failure line to the group, where possible."""

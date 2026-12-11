@@ -5,9 +5,9 @@ keeps one connection for its life and tests can hand in a temp-file database. No
 knows about Telegram, LLMs or modes: it stores opaque JSON and timestamps.
 
 The talk writes are idempotent in the ways the bot needs them to be. ``open_talk`` reuses
-an already-open talk for the same learner/material pair (the Discuss button can be tapped
-twice, and the partial unique index makes the race harmless); ``touch_talk`` only moves an
-open talk; ``close_talk`` only closes one that is still open.
+the newest talk for the same learner/material pair, closed or open, so a Work button tap
+brings its history back, and it leaves the learner with at most one open talk (ADR 0003);
+``touch_talk`` only moves an open talk; ``close_talk`` only closes one that is still open.
 """
 
 from __future__ import annotations
@@ -85,17 +85,6 @@ class MaterialsRepository:
         """Return one material by id, or None when there is no such row."""
         row = self._conn.execute(
             f"SELECT {_MATERIAL_COLUMNS} FROM materials WHERE id = ?", (material_id,)
-        ).fetchone()
-        return Material.from_row(row) if row is not None else None
-
-    def latest(self) -> Material | None:
-        """Return the most recently created material, or None when none exist.
-
-        The plain-DM-without-a-Discuss-button route needs a "what were we just talking
-        about" candidate; the routing rule itself belongs to the coach, not here.
-        """
-        row = self._conn.execute(
-            f"SELECT {_MATERIAL_COLUMNS} FROM materials ORDER BY created_at DESC, id DESC LIMIT 1"
         ).fetchone()
         return Material.from_row(row) if row is not None else None
 
@@ -212,9 +201,12 @@ class MaterialsRepository:
     # --- talks --------------------------------------------------------------------
 
     def open_talk(self, *, learner_id: int, material_id: int, now_iso: str) -> Talk:
-        """Return the open talk for this learner/material pair, creating one if needed.
+        """Open or reopen the talk for this learner/material pair.
 
-        Opening an already-open talk bumps ``last_active_at``: tapping Discuss is activity.
+        At most one talk is open per learner (ADR 0003): the newest talk for the pair is
+        reused — closed or open — so tapping the Work button on an old material brings
+        its history back, and any other open talk is closed. Tapping it again on the same
+        material only bumps ``last_active_at``.
 
         Args:
             learner_id: ``learners.id``.
@@ -225,13 +217,24 @@ class MaterialsRepository:
             sqlite3.IntegrityError: if the learner or material does not exist.
         """
         existing = self._find_open_talk(learner_id, material_id)
+        if existing is None:
+            existing = self.find_talk(learner_id=learner_id, material_id=material_id)
+
         if existing is not None:
-            self.touch_talk(existing.id, now_iso=now_iso)
-            refreshed = self.get_talk(existing.id)
-            assert refreshed is not None  # touched above
-            return refreshed
+            with self._conn:
+                self._close_other_open_talks(
+                    learner_id, keep_talk_id=existing.id, now_iso=now_iso
+                )
+                self._conn.execute(
+                    "UPDATE talks SET closed_at = NULL, last_active_at = ? WHERE id = ?",
+                    (now_iso, existing.id),
+                )
+            reopened = self.get_talk(existing.id)
+            assert reopened is not None  # updated above
+            return reopened
 
         with self._conn:
+            self._close_other_open_talks(learner_id, keep_talk_id=None, now_iso=now_iso)
             cur = self._conn.execute(
                 "INSERT INTO talks (learner_id, material_id, started_at, last_active_at) "
                 "VALUES (?, ?, ?, ?)",
@@ -241,6 +244,17 @@ class MaterialsRepository:
         stored = self.get_talk(talk_id)
         assert stored is not None  # the insert above just wrote it
         return stored
+
+    def _close_other_open_talks(
+        self, learner_id: int, *, keep_talk_id: int | None, now_iso: str
+    ) -> None:
+        """Close every open talk of a learner except ``keep_talk_id``, atomically with it."""
+        self._conn.execute(
+            "UPDATE talks SET closed_at = ?, last_active_at = ? "
+            "WHERE learner_id = ? AND closed_at IS NULL "
+            "AND (? IS NULL OR id != ?)",
+            (now_iso, now_iso, learner_id, keep_talk_id, keep_talk_id),
+        )
 
     def get_talk(self, talk_id: int) -> Talk | None:
         """Return one talk by id, or None when there is no such row."""

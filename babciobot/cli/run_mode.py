@@ -3,7 +3,7 @@
 The runner is the only place a run has side effects. Material modes take one path
 (AGENTS.md): resolve the group -> load config -> exit 0 if disabled -> build -> store ->
 post -> mark posted. A mode with ``produces_material = False`` (heartbeat) instead builds
-a short report and posts it, storing nothing and attaching no Discuss button. Exit codes
+a short report and posts it, storing nothing and attaching no Work button. Exit codes
 are part of the contract either way: 0 for success *and* for a mode switched off in
 config, 1 for any failure. ``--dry-run`` builds and previews without storing or sending.
 
@@ -106,7 +106,7 @@ def _run_report(
     group_slug: str,
     dry_run: bool,
 ) -> int:
-    """Post a report-mode run's message; store nothing and attach no Discuss button.
+    """Post a report-mode run's message; store nothing and attach no Work button.
 
     Raises:
         TypeError: if a mode that claims to produce no material returned one.
