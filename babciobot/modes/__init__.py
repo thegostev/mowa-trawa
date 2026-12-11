@@ -21,11 +21,13 @@ from babciobot.modes.base import (
 )
 from babciobot.modes.flashcards.mode import FlashcardsMode
 from babciobot.modes.heartbeat.mode import HeartbeatMode
+from babciobot.modes.picture.mode import PictureMode
 from babciobot.modes.template.mode import TemplateMode
 
 register(TemplateMode())
 register(HeartbeatMode())
 register(FlashcardsMode())
+register(PictureMode())
 
 __all__ = [
     "FlashcardsMode",
@@ -34,6 +36,7 @@ __all__ = [
     "MaterialStore",
     "Mode",
     "ModeContext",
+    "PictureMode",
     "Poster",
     "PrintPoster",
     "ReportDraft",
