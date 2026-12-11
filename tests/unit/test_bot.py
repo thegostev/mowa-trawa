@@ -37,9 +37,11 @@ class FakeMessage:
         self.text = text
         self.reply_to_message = reply_to_message
         self.replies: list[str] = []
+        self.parse_modes: list[str | None] = []
 
-    async def reply_text(self, text: str) -> None:
+    async def reply_text(self, text: str, **kwargs: Any) -> None:
         self.replies.append(text)
+        self.parse_modes.append(kwargs.get("parse_mode"))
 
 
 def make_update(text: str, *, chat_id: int, chat_type: str, reply_to_bot: bool = False) -> Any:
@@ -659,3 +661,54 @@ async def test_coach_message_runs_the_sync_work_off_the_event_loop(configured_co
 
     assert seen["thread"] != main_thread
     assert update.effective_message.replies == ["odpowiedź"]
+
+
+@pytest.mark.asyncio
+async def test_coach_message_renders_the_coach_markdown_as_html(configured_config, monkeypatch):
+    """The model writes Markdown; Telegram must get HTML, not asterisks."""
+    init_database(configured_config)
+
+    def fake_handle_dm(config: Any, learner: Any, chat_id: int, text: str) -> str:
+        return "**Dobrze!** Użyj `do sklepu`."
+
+    monkeypatch.setattr(handlers, "handle_dm", fake_handle_dm)
+
+    update = make_update("Cześć", chat_id=111111, chat_type=PRIVATE)
+    await handlers.coach_message(update, make_context(configured_config))
+
+    message = update.effective_message
+    assert message.replies == ["<b>Dobrze!</b> Użyj <code>do sklepu</code>."]
+    assert message.parse_modes == ["HTML"]
+
+
+@pytest.mark.asyncio
+async def test_coach_message_falls_back_to_plain_text_when_telegram_rejects_html(
+    configured_config, monkeypatch
+):
+    """A formatting bug must not cost the learner the whole answer."""
+    from telegram.error import BadRequest
+
+    init_database(configured_config)
+
+    def fake_handle_dm(config: Any, learner: Any, chat_id: int, text: str) -> str:
+        return "**Odpowiedź**"
+
+    class StrictMessage(FakeMessage):
+        def __init__(self) -> None:
+            super().__init__("Cześć")
+            self.failed = False
+
+        async def reply_text(self, text: str, **kwargs: Any) -> None:
+            if kwargs.get("parse_mode") and not self.failed:
+                self.failed = True
+                raise BadRequest("can't parse entities")
+            await super().reply_text(text, **kwargs)
+
+    monkeypatch.setattr(handlers, "handle_dm", fake_handle_dm)
+    update = make_update("Cześć", chat_id=111111, chat_type=PRIVATE)
+    update.effective_message = StrictMessage()
+
+    await handlers.coach_message(update, make_context(configured_config))
+
+    assert update.effective_message.replies == ["**Odpowiedź**"]
+    assert update.effective_message.parse_modes == [None]
