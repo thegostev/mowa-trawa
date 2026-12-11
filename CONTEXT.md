@@ -8,8 +8,17 @@ and only these. Fake learners in every example: Ania and Piotr.
 **Learner** - one person the coach teaches. Stored in `learners`, keyed by slug. Two rows
 today: `ania`, `piotr`.
 
-**Group** - the shared Telegram chat where training material is posted and streaks live.
-Not a row in `learners`; a singleton. Ordinary chatter does not reach the bot (privacy mode).
+**Group** - a shared Telegram chat where training material is posted and streaks live.
+There can be many groups; each has its own **group settings** on top of defaults. Every
+training material belongs to one group. Today one group runs (Ania + Piotr). Ordinary
+chatter does not reach the bot (privacy mode).
+
+**Group settings** - which training plugins a group gets, with their params. Defaults apply
+where a group sets nothing. Set by the human in `config.toml` today; times still live in
+the scheduler.
+
+**Catalog** - (future) the group's chosen set of training plugins and day parts, picked by
+the user with buttons, like filling a cart. Reconfigurable. Not built; see the PRD.
 
 **DM** - a private chat between one learner and the bot. Where coaching talk happens.
 
@@ -48,7 +57,8 @@ gets two buttons: "Продовжити: <material>" (reopen the latest talk) an
 тренером" (free chat). Her message is kept and answered in the chosen path once she taps.
 With no previous material talk, the DM goes straight to free chat.
 
-**Mode** - a learning activity with its own script, config section and folder under
+**Mode** / **Training plugin** - same thing: "training plugin" is the product word, "mode"
+is the code word. A learning activity with its own script, config section and folder under
 `babciobot/modes/`. Every mode gives `build` (make a material), `on_reply` (answer without
 the LLM) and `coach_brief` (how the coach shows its material and answer key). Planned:
 flashcards, picture (describe a generated scene), presentation (telc oral presentation
@@ -60,8 +70,16 @@ one training material, posts it, exits. Exception: heartbeat makes no training m
 **Answer key** - what the learner should have said, stored with the training material so
 the coach can compare. For picture mode it is the scene prompt itself.
 
-**Flashcard** - Polish phrase in 2-6 words plus its Ukrainian meaning. Written by the LLM,
-checked by a second model, never repeated, spoiler-hidden in Telegram until tapped.
+**Three-sentence flashcards** - one training material with three short sentences, 2-6
+words each, shown in Ukrainian; the Polish translation of each is spoiler-hidden. The
+learner says the Polish out loud, then taps to reveal. Polish written by the LLM, checked
+by a second model, never repeated. Has a Work button: tapping it opens a talk where the coach
+answers doubts ("was I right?", "why this form?"). Replaces the old "flashcard" (Polish shown first).
+
+**Flagged set** - learner reports that the bot's Polish was wrong, sent with `/zglos` and a
+free-text reason (an **error report**). Not tied to a message; keeps the open talk id when
+there is one. Stored locally in `error_reports`, kept apart as bad examples
+for future training. The mirror of the golden set. Learner errors never go here.
 
 **Drill** - what the learner produces for the material (the answer), sent as text or a
 voice note. Usually in the DM. A drill arrives as a turn, but most turns are not drills
@@ -77,6 +95,22 @@ Polish, improves what the learner wrote instead of replacing it. Every LLM answe
 goes through `coach.reply()`; modes never call the LLM in a talk. Material data (through
 `coach_brief`) and learner data (coach language, exam date, streak) meet only in `coach/`.
 
+**Task format** - one way telc tests the learner: listening, reading, language elements,
+writing e-mail, oral 1 picture, oral 2 presentation, oral 3 discussion. Every training
+plugin targets one task format (or feeds the language criteria of all of them).
+
+**Voice answer** - a drill sent as a Telegram voice note, at most 3 minutes. The main input
+of the product.
+
+**Speech numbers** - words per minute, pauses over 1 s and filler count, computed from the
+word timestamps of a voice answer. Facts, not model opinion.
+
+**Pronunciation hint** - a note on how a voice answer sounds, from an audio-capable model.
+Always shown as a hint, never as a score.
+
+**B2 line** - in the coach's improved version of an answer, one extra line saying the same
+idea at B2. Tasks stay at B1.
+
 **Coach language** - the language the coach speaks to a learner. A per-learner setting.
 
 **LLM job** - one named kind of LLM call (`correction`, flashcard generation, ...), with
@@ -85,7 +119,8 @@ its own prompt and response schema. Logged in `llm_calls`.
 **Correction** - a fix to one Polish sentence, returned by the `correction` LLM job.
 
 **Learner command** - a short Polish slash command, DM only, Latin letters only (Telegram
-does not allow `ł`, `ś`): `/dalej` next item, `/zglos` flag this item as wrong, `/koniec`
+does not allow `ł`, `ś`): `/dalej` next item, `/zglos <reason>` report that the bot's Polish was wrong (any
+time, in a talk or not; goes to the flagged set), `/koniec`
 close the open talk now, `/pomoc` list the commands. `/chuj` is a hidden easter egg - one
 modern Polish street-slang joke plus its Ukrainian translation; not in `/pomoc`, not in
 Telegram's `/` menu, its own LLM job.
