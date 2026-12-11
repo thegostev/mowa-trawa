@@ -337,7 +337,7 @@ def test_init_database_creates_the_schema_before_polling(tmp_config):
 def test_build_application_registers_handlers(configured_config):
     app = build_application(configured_config, "123456:fake-token-for-tests")
     registered = [type(h).__name__ for group in app.handlers.values() for h in group]
-    assert registered.count("CommandHandler") == 2
+    assert registered.count("CommandHandler") == 3
     assert registered.count("MessageHandler") == 1
     assert app.bot_data[handlers.CONFIG_KEY] is configured_config
     assert app.error_handlers

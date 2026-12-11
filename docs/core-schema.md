@@ -1,13 +1,14 @@
 # Core SQLite schema
 
 The bot's database is created by `babciobot/db/schema.py` via `init_db(path)`. It holds
-six tables and nothing else:
+seven tables and nothing else:
 
 | Table | What it is |
 | --- | --- |
 | `learners` | Who the bot coaches |
 | `materials` | One delivered training item per mode run |
 | `talks` | One learner discussing one material in a private chat |
+| `error_reports` | The flagged set: learner reports of wrong Polish |
 | `messages` | Append-only event log of Telegram traffic |
 | `llm_calls` | Every LLM call attempt (folded in from FYR-187) |
 | `config` | Runtime key/value state that outlives a restart |
@@ -29,29 +30,25 @@ read or write; `/status` reports whether the file is reachable.
 All `*_at` columns store ISO8601 UTC strings (`datetime.now(timezone.utc).isoformat()`),
 the convention `babciobot/llm/logging.py` established.
 
-## Schema versioning: `PRAGMA user_version`, no migration runner
+## Schema versioning: `PRAGMA user_version` + ordered migrations
 
-The version is stamped in `PRAGMA user_version` (currently `3` — the session table was
-replaced by `materials` and `talks`) and `init_db` **refuses to open a database stamped
-with a different version**: higher, because continuing would corrupt what newer code
-wrote; lower, because `CREATE TABLE IF NOT EXISTS` ignores the changed definition rather
-than applying it, so the file would silently keep its stale columns. An *unstamped* file
-(version `0`, e.g. one `LlmCallsLog` created first) is not that case and is completed
-normally. The fix for a stale file is to delete it — there is no production data behind
-it.
+The version is stamped in `PRAGMA user_version` (currently `4` — `error_reports` was added
+for the flagged set). `init_db` **refuses a database stamped higher** than the code knows,
+because continuing would corrupt what newer code wrote. A **lower** stamp is upgraded by
+`babciobot/db/migrations.py`: `MIGRATIONS[n]` holds the statements from version `n` to
+`n + 1`, and `init_db` runs every step above the stamped version, the normal DDL and the
+new stamp in **one transaction**, so a kill half-way leaves the file at its old version.
+A lower stamp with **no path** (a missing step) is refused, because
+`CREATE TABLE IF NOT EXISTS` ignores a changed definition instead of applying it. An
+*unstamped* file (version `0`, e.g. one `LlmCallsLog` created first) is completed normally.
 
-- For this runway the database has no production data worth preserving. A destructive
-  schema change is answered by deleting the file, not by writing a migration.
-- Plain `CREATE TABLE IF NOT EXISTS` silently *ignores* a changed definition rather than
-  applying it. `user_version` gives a cheap tripwire: bump `SCHEMA_VERSION` when you
-  change the DDL, and the mismatch becomes a question ("this file is version 2, code
-  wants 3") instead of a silent divergence.
-- The forward guard: a stale copy of the bot (an old launchd job that did not get
+- Steps are frozen SQL, not imports from `schema.py`: a step records what that version
+  added. Change a table later with a new step, never by editing an old one.
+- Every `SCHEMA_VERSION` bump needs its step; `test_every_version_bump_has_a_migration_step`
+  fails otherwise.
+- Steps that exist: `3 -> 4` (create `error_reports` and its two indexes; additive).
+- The forward guard stays: a stale copy of the bot (an old launchd job that did not get
   restarted) refuses to write to a database a newer version created.
-
-When there is real history worth keeping, add `babciobot/db/migrations.py` with an ordered
-list of `(from_version, sql)` steps and have `init_db` apply the ones above the stamped
-version.
 
 ## `learners`
 
@@ -130,6 +127,28 @@ The partial unique index makes the Work button idempotent: tapping it twice reus
 open talk, while a closed talk allows a fresh one later. `ON DELETE CASCADE` means a
 deleted learner or material takes its talks with it, which is right — a talk has no
 meaning without both.
+
+## `error_reports`
+
+```sql
+CREATE TABLE IF NOT EXISTS error_reports (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    learner_slug TEXT NOT NULL,         -- config key, so a report survives before learners row
+    learner_id INTEGER REFERENCES learners(id) ON DELETE SET NULL,
+    talk_id INTEGER REFERENCES talks(id) ON DELETE SET NULL,
+    material_id INTEGER REFERENCES materials(id) ON DELETE SET NULL,
+    reason TEXT NOT NULL,               -- the learner's free text from /zglos
+    created_at TEXT NOT NULL            -- ISO8601 UTC
+);
+CREATE INDEX IF NOT EXISTS ix_error_reports_created ON error_reports(created_at);
+CREATE INDEX IF NOT EXISTS ix_error_reports_learner ON error_reports(learner_slug, created_at);
+```
+
+The **flagged set**: learner reports that the bot's Polish was wrong (`/zglos <reason>`,
+PRD 0001 decision 8). It is the mirror of the golden set — bad examples, kept for future
+training. Learner mistakes never go here. A report is not tied to a message; it keeps the
+learner's open talk and that talk's material when there is one, and both links are
+nullable. Written by `babciobot/db/error_reports.py`.
 
 ## `messages`
 

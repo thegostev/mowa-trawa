@@ -47,11 +47,17 @@ class MaterialDraft:
 
     This is the stand-in for ``babciobot.materials.MaterialDraft`` (LAG-1168): keep ``mode``,
     ``text`` and ``answer_key`` when the real dataclass lands, or map them one-for-one.
+
+    ``hidden`` lists fragments of ``text`` that delivery hides behind Telegram spoilers
+    (flashcards put the Polish translation there). ``elements`` lists the material's
+    individual items, so a mode can refuse to repeat one it published before.
     """
 
     mode: str
     text: str
     answer_key: str | None = None
+    hidden: tuple[str, ...] = ()
+    elements: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -96,6 +102,9 @@ class Mode(Protocol):
 
     def on_reply(self, talk: Talk, text: str) -> str | None:
         """Handle a learner's message in a coaching talk, or return None to defer."""
+
+    def coach_brief(self, material: MaterialDraft) -> str:
+        """Say how this material and its answer key are shown to the coach (ADR 0002)."""
 
 
 class MaterialStore(Protocol):

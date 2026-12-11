@@ -12,6 +12,7 @@ open talk; ``close_talk`` only closes one that is still open.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 
 from babciobot.materials.models import Material, MaterialStatus, Talk
@@ -91,6 +92,28 @@ class MaterialsRepository:
             (MaterialStatus.POSTED.value,),
         ).fetchone()
         return Material.from_row(row) if row is not None else None
+
+    def elements_for_mode(self, mode: str) -> tuple[str, ...]:
+        """Return every item a mode has ever published, newest rows first.
+
+        A mode that must not repeat an item (flashcards sentences) stores the items in
+        ``content_json["elements"]`` and passes them back into its prompt. Rows whose JSON
+        has no ``elements`` list are ignored, so older materials stay readable.
+        """
+        rows = self._conn.execute(
+            "SELECT content_json FROM materials WHERE mode = ? ORDER BY id DESC",
+            (mode,),
+        ).fetchall()
+        collected: list[str] = []
+        for row in rows:
+            try:
+                payload = json.loads(row["content_json"])
+            except (json.JSONDecodeError, TypeError):
+                continue
+            elements = payload.get("elements") if isinstance(payload, dict) else None
+            if isinstance(elements, list):
+                collected.extend(str(item) for item in elements if str(item).strip())
+        return tuple(collected)
 
     def count_posted_since(self, since_iso: str) -> int:
         """Count materials posted at or after an ISO8601 UTC timestamp.

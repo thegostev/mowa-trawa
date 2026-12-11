@@ -54,11 +54,16 @@ class FakeDelivery:
 
     def __init__(self) -> None:
         self.text: list[tuple[int, str]] = []
+        self.spoilers: list[tuple[int, str, tuple[str, ...]]] = []
         self.reports: list[str] = []
 
     def post_text(self, material_id: int, text: str) -> None:
         """Record a material post."""
         self.text.append((material_id, text))
+
+    def post_spoiler(self, material_id: int, text: str, *, hidden: Any) -> None:
+        """Record a spoiler post."""
+        self.spoilers.append((material_id, text, tuple(hidden)))
 
     def post_plain_text(self, text: str) -> None:
         """Record a plain report post."""
@@ -76,6 +81,27 @@ def test_delivery_poster_maps_material_report_and_error() -> None:
     assert delivery.text == [(7, "materiał")]
     assert delivery.reports[0] == "heartbeat"
     assert delivery.reports[1].startswith("⚠️")
+
+
+def test_delivery_poster_uses_the_spoiler_path_when_the_material_has_hidden_parts() -> None:
+    """Flashcards hide their Polish, so the adapter must not send plain text."""
+    delivery = FakeDelivery()
+    poster = DeliveryPoster(delivery)  # type: ignore[arg-type]
+
+    poster.post(
+        MaterialDraft(
+            mode="flashcards",
+            text="1. Я йду до школи.\n🇵🇱 Idę do szkoły.",
+            hidden=("Idę do szkoły.",),
+            elements=("Я йду до школи.",),
+        ),
+        9,
+    )
+
+    assert delivery.text == []
+    assert delivery.spoilers == [
+        (9, "1. Я йду до школи.\n🇵🇱 Idę do szkoły.", ("Idę do szkoły.",))
+    ]
 
 
 def test_dry_run_never_resolves_the_bot_token(tmp_config: Any, capsys: Any) -> None:

@@ -19,6 +19,9 @@ timeout_seconds = 1
 max_retries = 0
 retry_backoff_seconds = 0.0
 
+[storage]
+db_path = "data/test.db"
+
 [secrets]
 env_path = "/nonexistent/babciobot-test.env"
 """

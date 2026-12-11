@@ -19,13 +19,16 @@ from babciobot.modes.base import (
     register,
     timestamp,
 )
+from babciobot.modes.flashcards.mode import FlashcardsMode
 from babciobot.modes.heartbeat.mode import HeartbeatMode
 from babciobot.modes.template.mode import TemplateMode
 
 register(TemplateMode())
 register(HeartbeatMode())
+register(FlashcardsMode())
 
 __all__ = [
+    "FlashcardsMode",
     "HeartbeatMode",
     "MaterialDraft",
     "MaterialStore",

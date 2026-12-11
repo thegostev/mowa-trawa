@@ -28,9 +28,12 @@ db_path = "~/Projects/babciobot/data/babciobot.db"
 # tags like "glm-5.2:cloud" do NOT resolve on the OpenAI-compatible endpoint; use the ids
 # /v1/models actually returns.
 # `default` is the fallback for any job with no explicit entry below.
-default    = "deepseek-v4-flash:preview"
-correction = "deepseek-v4-flash:preview"  # efficient flash variant; good latency for per-message fixes
-grading    = "deepseek-v4-flash:preview"  # set by Ania 13 Aug; T-08 (FYR-172) re-benchmarks and may swap
+default    = "deepseek-v4.1-flash"
+correction = "deepseek-v4.1-flash"  # efficient flash variant; good latency for per-message fixes
+grading    = "deepseek-v4.1-flash"  # set by Ania 13 Aug; T-08 (FYR-172) re-benchmarks and may swap
+# Flashcards: the writer drafts Polish, the checker must be a DIFFERENT model (LAG-1174).
+flashcards_generate = "deepseek-v4.1-flash"  # LAG-535 benchmark pick
+flashcards_check    = "glm-5.3-flash"
 
 [telegram]
 # Long-polling (getUpdates) — no public IP, no webhook, no inbound firewall hole.
@@ -107,3 +110,15 @@ enabled = true
 # it posts a short report with materials posted in the last 7 days and the last post
 # time (UTC), so a dead bot is noticed within days. Schedule it once a week.
 enabled = true
+
+[modes.flashcards]
+# Three-sentence flashcards (LAG-1174): Ukrainian shown, Polish under spoilers, Work
+# button. One run makes one material. Schedule it whenever the group should get one.
+enabled = true
+count = 3           # sentences per material
+min_words = 2       # Ukrainian sentence word range
+max_words = 6
+# Both model ids are per-mode knobs; each falls back to [models] flashcards_generate /
+# flashcards_check. They MUST differ: the writer drafts, a second model checks.
+# writer_model  = "deepseek-v4.1-flash"
+# checker_model = "glm-5.3-flash"

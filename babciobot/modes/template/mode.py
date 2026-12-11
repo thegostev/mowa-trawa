@@ -28,3 +28,7 @@ class TemplateMode:
     def on_reply(self, talk: Talk, text: str) -> str | None:
         """Defer every reply to the coach (LAG-1180 settles the final split)."""
         return None
+
+    def coach_brief(self, material: MaterialDraft) -> str:
+        """The template has no answer to compare against."""
+        return material.answer_key or "The template material has no answer key."

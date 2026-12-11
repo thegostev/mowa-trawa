@@ -29,11 +29,18 @@ class RepositoryMaterialStore:
         """Insert the draft as ``created`` and return its id.
 
         The mode text is stored as JSON so a real mode can later put a richer structure in
-        the same column without a schema change.
+        the same column without a schema change. ``hidden`` and ``elements`` travel with
+        it: delivery needs the spoiler fragments, and the mode's next run needs the items
+        it must not repeat.
         """
+        content: dict[str, object] = {"text": material.text}
+        if material.hidden:
+            content["hidden"] = list(material.hidden)
+        if material.elements:
+            content["elements"] = list(material.elements)
         stored = self._repository.create(
             mode=material.mode,
-            content_json=json.dumps({"text": material.text}, ensure_ascii=False),
+            content_json=json.dumps(content, ensure_ascii=False),
             answer_key_json=(
                 None
                 if material.answer_key is None
@@ -62,7 +69,12 @@ class DeliveryPoster:
         self._delivery = delivery
 
     def post(self, material: MaterialDraft, material_id: int) -> None:
-        """Post the material with its Discuss button."""
+        """Post the material with its Work button, hiding the spoiler fragments."""
+        if material.hidden:
+            self._delivery.post_spoiler(
+                material_id, material.text, hidden=material.hidden
+            )
+            return
         self._delivery.post_text(material_id, material.text)
 
     def post_report(self, report: ReportDraft) -> None:
