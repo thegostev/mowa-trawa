@@ -281,6 +281,20 @@ class MaterialsRepository:
         ).fetchone()
         return Talk.from_row(row) if row is not None else None
 
+    def open_talk_for(self, learner_id: int) -> Talk | None:
+        """Return the learner's one open talk, or None.
+
+        Plain DMs go to the open talk; a closed talk is never a routing target, so the
+        caller can treat ``None`` as "no talk" and offer the Work button instead.
+        """
+        row = self._conn.execute(
+            f"SELECT {_TALK_COLUMNS} FROM talks "
+            "WHERE learner_id = ? AND closed_at IS NULL "
+            "ORDER BY last_active_at DESC, id DESC LIMIT 1",
+            (learner_id,),
+        ).fetchone()
+        return Talk.from_row(row) if row is not None else None
+
     def _find_open_talk(self, learner_id: int, material_id: int) -> Talk | None:
         """Return the open talk for a pair, if one exists."""
         row = self._conn.execute(

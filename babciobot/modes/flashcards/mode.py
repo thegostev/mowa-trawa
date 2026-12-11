@@ -14,6 +14,7 @@ the pairs to the coach as the answer key (ADR 0002).
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import cast
@@ -21,8 +22,9 @@ from typing import cast
 from babciobot.config import Config, ConfigError
 from babciobot.db.schema import connect
 from babciobot.llm.client import LLMClient
+from babciobot.materials.models import Material, Talk
 from babciobot.materials.repository import MaterialsRepository
-from babciobot.modes.base import MaterialDraft, ModeContext, Part, Talk
+from babciobot.modes.base import MaterialDraft, ModeContext, Part
 from babciobot.modes.flashcards.generate import (
     CHECK_JOB,
     WRITE_JOB,
@@ -209,12 +211,26 @@ class FlashcardsMode:
         """Build the checker adapter for this run's second model."""
         return LlmChecker(llm, template=template, model=settings.checker_model)
 
-    def on_reply(self, talk: Talk, text: str) -> str | None:
+    def on_reply(self, talk: Talk, material: Material, text: str) -> str | None:
         """Defer every reply to the coach: doubts in a talk need the persona."""
         return None
 
-    def coach_brief(self, material: MaterialDraft) -> str:
+    def coach_brief(self, material: Material) -> str:
         """Give the coach the Ukrainian/Polish pairs as the answer key."""
-        if not material.answer_key:
+        answer_key = _answer_key_text(material.answer_key_json)
+        if not answer_key:
             return "The learner saw flashcards with no answer key."
-        return f"{self.coach_brief_header}\n{material.answer_key}"
+        return f"{self.coach_brief_header}\n{answer_key}"
+
+
+def _answer_key_text(answer_key_json: str | None) -> str:
+    """Return the answer key stored as ``{"text": ...}``, or an empty string."""
+    if not answer_key_json:
+        return ""
+    try:
+        payload = json.loads(answer_key_json)
+    except json.JSONDecodeError:
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    return str(payload.get("text") or "").strip()

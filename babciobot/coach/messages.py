@@ -38,6 +38,20 @@ _UNKNOWN_MATERIAL: dict[str, str] = {
     "ru": "Не вижу такого материала — открой его кнопкой «Заряджай» в группе.",
 }
 
+_NO_OPEN_TALK: dict[str, str] = {
+    "uk": "Немає відкритої розмови. Відкрий матеріал кнопкою «Заряджай» у групі.",
+    "pl": "Nie ma otwartej rozmowy. Otwórz materiał przyciskiem «Заряджай» w grupie.",
+    "en": "There is no open talk. Open a material with the «Заряджай» button in the group.",
+    "ru": "Нет открытого разговора. Открой материал кнопкой «Заряджай» в группе.",
+}
+
+_COACH_FAILED: dict[str, str] = {
+    "uk": "Зараз не можу відповісти — спробуй ще раз за хвилину.",
+    "pl": "Teraz nie mogę odpowiedzieć — spróbuj jeszcze raz za chwilę.",
+    "en": "I can't answer right now — try again in a minute.",
+    "ru": "Сейчас не могу ответить — попробуй ещё раз через минуту.",
+}
+
 _MODE_LABELS: dict[str, dict[str, str]] = {
     "flashcards": {
         "uk": "флешкартки",
@@ -99,3 +113,13 @@ def talk_opened(
 def unknown_material(coach_language: str = DEFAULT_COACH_LANGUAGE) -> str:
     """Return the one line for a Work button pointing at a material we never saw."""
     return _line(_UNKNOWN_MATERIAL, coach_language)
+
+
+def no_open_talk(coach_language: str = DEFAULT_COACH_LANGUAGE) -> str:
+    """Return the line for a DM with no open talk: point at the Work button."""
+    return _line(_NO_OPEN_TALK, coach_language)
+
+
+def coach_failed(coach_language: str = DEFAULT_COACH_LANGUAGE) -> str:
+    """Return the apologetic line when the model call failed, so the DM is not silent."""
+    return _line(_COACH_FAILED, coach_language)

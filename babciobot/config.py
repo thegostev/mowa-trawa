@@ -107,6 +107,17 @@ class ExamConfig:
 
 
 @dataclass(frozen=True)
+class CoachConfig:
+    """``[coach]`` — how a coaching talk behaves, independent of any one learner.
+
+    ``talk_idle_minutes`` is the silence after which the next DM closes the open talk
+    (ADR 0003). The close is lazy: no timer ever runs.
+    """
+
+    talk_idle_minutes: int = 60
+
+
+@dataclass(frozen=True)
 class ModeConfig:
     """One mode's ``[modes.<name>]`` table: its on/off switch plus mode-specific knobs.
 
@@ -235,6 +246,7 @@ class Config:
     exam: ExamConfig = field(default_factory=ExamConfig)
     modes: dict[str, ModeConfig] = field(default_factory=dict)
     groups: dict[str, GroupConfig] = field(default_factory=dict)
+    coach: CoachConfig = field(default_factory=CoachConfig)
 
     def learner_for_chat(self, chat_id: int) -> LearnerConfig | None:
         """Return the learner whose DM this chat id is, or None (group/unknown)."""
@@ -606,6 +618,26 @@ def _parse_exam(raw: object) -> ExamConfig:
     return ExamConfig(date=_parse_exam_date(raw.get("date")))
 
 
+def _parse_coach(raw: object) -> CoachConfig:
+    """Build ``CoachConfig`` from the optional ``[coach]`` table.
+
+    Raises:
+        ConfigError: if ``[coach]`` is not a table or ``talk_idle_minutes`` is not a
+            positive whole number.
+    """
+    if not isinstance(raw, dict):
+        raise ConfigError(
+            "[coach] must be a table, e.g. [coach] / talk_idle_minutes = 60."
+        )
+    value = raw.get("talk_idle_minutes", 60)
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ConfigError(
+            f"Bad [coach] talk_idle_minutes {value!r}: use a positive whole number of "
+            "minutes (the default is 60)."
+        )
+    return CoachConfig(talk_idle_minutes=value)
+
+
 def _parse_modes(raw: dict[str, object]) -> dict[str, ModeConfig]:
     """Build the mode table from ``[modes.<name>]`` sub-tables.
 
@@ -693,6 +725,7 @@ def load_config(
     images = _parse_images(raw.get("images", {}))
     exam = _parse_exam(raw.get("exam", {}))
     modes = _parse_modes(raw.get("modes", {}))
+    coach = _parse_coach(raw.get("coach", {}))
 
     if load_secrets:
         _load_dotenv(secrets.env_path)
@@ -711,4 +744,5 @@ def load_config(
         exam=exam,
         modes=modes,
         groups=groups,
+        coach=coach,
     )

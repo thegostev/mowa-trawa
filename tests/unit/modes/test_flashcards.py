@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -279,12 +280,8 @@ def test_generation_fails_loudly_when_the_models_cannot_fill_the_set() -> None:
 
 def test_coach_brief_hands_over_the_answer_key(tmp_config: Any) -> None:
     """The coach sees the Ukrainian/Polish pairs, not a summary."""
-    material = MaterialDraft(
-        mode="flashcards",
-        text="1. Я йду до школи.\n🇵🇱 Idę do szkoły.",
-        answer_key="1. Я йду до школи. → Idę do szkoły.",
-        hidden=("Idę do szkoły.",),
-        elements=("Я йду до школи.",),
+    material = SimpleNamespace(
+        answer_key_json='{"text": "1. Я йду до школи. → Idę do szkoły."}'
     )
     brief = make_mode(FakeLlm()).coach_brief(material)
 
@@ -298,7 +295,8 @@ def test_on_reply_defers_to_the_coach(tmp_config: Any) -> None:
     class FakeTalk:
         material_id = 1
 
-    assert make_mode(FakeLlm()).on_reply(FakeTalk(), "czy to dobrze?") is None
+    material = SimpleNamespace(answer_key_json=None)
+    assert make_mode(FakeLlm()).on_reply(FakeTalk(), material, "czy to dobrze?") is None
 
 
 # ---------------------------------------------------------------- runner wiring

@@ -1,0 +1,192 @@
+"""The private-chat coaching loop: one learner message in, one answer out (LAG-1170).
+
+A DM reaches the learner's one open talk (ADR 0003). The talk is closed lazily when it has
+gone quiet, the mode gets the first chance to answer without a model, and otherwise the
+coach answers with the persona plus the material's brief plus that talk's turns (ADR 0002).
+Everything here is synchronous; the handler runs it with :func:`asyncio.to_thread` so
+long polling never waits on the model.
+"""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+from datetime import UTC, datetime
+
+from babciobot.coach.exam import days_left
+from babciobot.coach.messages import coach_failed, no_open_talk
+from babciobot.coach.reply import reply as coach_reply
+from babciobot.coach.talk import is_idle
+from babciobot.config import Config, LearnerConfig
+from babciobot.db.learners import ensure_learner
+from babciobot.db.messages import recent_turns, record_message
+from babciobot.db.schema import connect
+from babciobot.llm import LLMClient, LlmClientError
+from babciobot.materials import MaterialsRepository
+from babciobot.modes import get_mode  # importing the package registers the shipped modes
+from babciobot.modes.base import Mode, UnknownModeError
+
+log = logging.getLogger(__name__)
+
+#: How many earlier messages of the talk the coach sees.
+MAX_TURNS = 20
+
+
+def mode_for(mode_name: str) -> Mode | None:
+    """Return the registered mode behind a stored material, or None if it was removed."""
+    try:
+        return get_mode(mode_name)
+    except UnknownModeError:
+        log.warning(
+            "material uses an unregistered mode %r; the coach answers without a brief",
+            mode_name,
+        )
+        return None
+
+
+def _store_turn(
+    conn: sqlite3.Connection,
+    *,
+    talk_id: int,
+    learner_id: int,
+    chat_id: int,
+    direction: str,
+    text: str,
+    now_iso: str,
+) -> None:
+    """Append one turn to the messages log."""
+    record_message(
+        conn,
+        chat_id=chat_id,
+        direction=direction,
+        text=text,
+        talk_id=talk_id,
+        learner_id=learner_id,
+        now_iso=now_iso,
+    )
+
+
+def handle_dm(
+    config: Config,
+    learner: LearnerConfig,
+    chat_id: int,
+    text: str,
+    *,
+    llm: LLMClient | None = None,
+) -> str:
+    """Answer one DM in the learner's open coaching talk and return the reply.
+
+    Order (ADR 0002): the open talk is found (or lazily closed when idle), the mode gets
+    the first chance to answer without a model, and otherwise the coach answers. Every
+    turn is written to ``messages``; the LLM client writes ``llm_calls`` itself.
+
+    Args:
+        config: Loaded config.
+        learner: The DM's learner, resolved from the chat id.
+        chat_id: The private chat id.
+        text: The learner's message.
+        llm: Inject an LLM client (tests); otherwise one is built and closed here.
+    """
+    now = datetime.now(tz=UTC)
+    now_iso = now.isoformat()
+    conn = connect(config.storage.db_path)
+    try:
+        repo = MaterialsRepository(conn)
+        stored_learner = ensure_learner(
+            conn,
+            slug=learner.key,
+            display_name=learner.display_name,
+            now_iso=now_iso,
+        )
+        talk = repo.open_talk_for(stored_learner.id)
+        if talk is not None and is_idle(
+            talk, now=now, idle_minutes=config.coach.talk_idle_minutes
+        ):
+            repo.close_talk(talk.id, now_iso=now_iso)
+            log.info(
+                "talk_id=%s closed lazily after %s idle minutes",
+                talk.id,
+                config.coach.talk_idle_minutes,
+            )
+            talk = None
+        if talk is None:
+            log.info("dm without an open talk chat_id=%s learner=%s", chat_id, learner.key)
+            return no_open_talk(learner.coach_language)
+
+        material = repo.get(talk.material_id)
+        if material is None:  # the talks FK makes this impossible; log it if it happens
+            log.error("talk_id=%s points at missing material_id=%s", talk.id, talk.material_id)
+            return no_open_talk(learner.coach_language)
+        repo.touch_talk(talk.id, now_iso=now_iso)
+
+        mode = mode_for(material.mode)
+        if mode is not None:
+            direct = mode.on_reply(talk, material, text)
+            if direct is not None:
+                _store_turn(
+                    conn,
+                    talk_id=talk.id,
+                    learner_id=stored_learner.id,
+                    chat_id=chat_id,
+                    direction="in",
+                    text=text,
+                    now_iso=now_iso,
+                )
+                _store_turn(
+                    conn,
+                    talk_id=talk.id,
+                    learner_id=stored_learner.id,
+                    chat_id=chat_id,
+                    direction="out",
+                    text=direct,
+                    now_iso=now_iso,
+                )
+                log.info("talk_id=%s answered by mode=%s", talk.id, material.mode)
+                return direct
+
+        turns = recent_turns(conn, talk.id, limit=MAX_TURNS)
+        brief: str | None = mode.coach_brief(material) if mode is not None else None
+        _store_turn(
+            conn,
+            talk_id=talk.id,
+            learner_id=stored_learner.id,
+            chat_id=chat_id,
+            direction="in",
+            text=text,
+            now_iso=now_iso,
+        )
+        client = llm if llm is not None else LLMClient(config)
+        try:
+            answer = coach_reply(
+                client,
+                coach_language=learner.coach_language,
+                exam_days=days_left(now, config.exam.date),
+                brief=brief,
+                turns=turns,
+                text=text,
+            )
+        except LlmClientError as exc:
+            log.warning(
+                "coach reply failed chat_id=%s talk_id=%s: %s: %s",
+                chat_id,
+                talk.id,
+                type(exc).__name__,
+                exc,
+            )
+            return coach_failed(learner.coach_language)
+        finally:
+            if llm is None:
+                client.close()
+        _store_turn(
+            conn,
+            talk_id=talk.id,
+            learner_id=stored_learner.id,
+            chat_id=chat_id,
+            direction="out",
+            text=answer,
+            now_iso=now_iso,
+        )
+        log.info("talk_id=%s answered by the coach (turns=%d)", talk.id, len(turns) + 1)
+        return answer
+    finally:
+        conn.close()

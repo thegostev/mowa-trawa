@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Protocol
 
 from babciobot.config import Config
+from babciobot.materials.models import Material, Talk
 
 
 class Clock(Protocol):
@@ -87,12 +88,6 @@ class ReportDraft:
     text: str
 
 
-class Talk(Protocol):
-    """A coaching talk as far as a mode needs it: which material it belongs to."""
-
-    material_id: int
-
-
 @dataclass(frozen=True)
 class ModeContext:
     """Everything ``Mode.build`` may read: config, an injectable clock, the repo root."""
@@ -116,11 +111,11 @@ class Mode(Protocol):
     def build(self, ctx: ModeContext) -> MaterialDraft | ReportDraft:
         """Produce this run's material or report. Must not send anything."""
 
-    def on_reply(self, talk: Talk, text: str) -> str | None:
-        """Handle a learner's message in a coaching talk, or return None to defer."""
+    def on_reply(self, talk: Talk, material: Material, text: str) -> str | None:
+        """Answer a talk message without the LLM, or return None to defer (ADR 0002)."""
 
-    def coach_brief(self, material: MaterialDraft) -> str:
-        """Say how this material and its answer key are shown to the coach (ADR 0002)."""
+    def coach_brief(self, material: Material) -> str:
+        """Say how this stored material and its answer key are shown to the coach."""
 
 
 class MaterialStore(Protocol):
