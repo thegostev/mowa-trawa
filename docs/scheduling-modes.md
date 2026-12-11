@@ -47,7 +47,11 @@ schedule. The script is the stable command: it finds the repo, activates the ven
 - Suggested cadence: once a day, at a time the group will see it (e.g. 18:00).
 - One run = one generated picture + three telc questions + Work button. Gemini charges
   roughly $0.04 per picture; the picture call is logged as `llm_calls` job `image`.
-- `--dry-run` prints the scene prompt and questions without buying an image.
+- `min_minutes_between_runs = 60` in `[modes.picture]`: a second trigger inside the
+  window (a manual test plus the automation) exits 0 without building or posting. Set it
+  lower if you want to test twice in an hour.
+- `--dry-run` prints the scene prompt and questions without buying an image; the guard
+  never blocks a dry run.
 
 ## Flashcards (three-sentence) mode
 
@@ -58,6 +62,8 @@ schedule. The script is the stable command: it finds the repo, activates the ven
   the last message.
 - Knobs: `[modes.flashcards] count`, `min_words`, `max_words`, plus the two model ids
   (writer and checker must differ). `--dry-run` shows the sentences and spends nothing.
+- `min_minutes_between_runs = 60` in `[modes.flashcards]` prevents a duplicate run from
+  posting a second set of sentences inside the window.
 
 ## Verify
 
