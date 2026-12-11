@@ -19,6 +19,7 @@ from babciobot.llm import (
     Correction,
     JobNotConfigured,
     LLMClient,
+    LlmClientError,
     ModelNotAvailable,
 )
 from babciobot.llm.logging import LlmCallsLog
@@ -224,4 +225,14 @@ def test_json_instruction_appended_to_messages(tmp_config):
     assert sent[0]["role"] == "user"
     assert sent[-1]["role"] == "system"
     assert "valid JSON" in sent[-1]["content"]
+    client.close()
+
+def test_messages_without_a_user_turn_are_refused_before_any_call(tmp_config):
+    """Ollama Cloud answers a system-only request with empty content (finish_reason "load",
+    0 tokens), which then surfaced as a baffling JSON error (LAG-1174 live test)."""
+    log = LlmCallsLog(tmp_config.storage.db_path)
+    client = LLMClient(tmp_config, client=_fake_client([]), log=log)
+    with pytest.raises(LlmClientError, match="user message"):
+        client.complete_json("correction", [{"role": "system", "content": "x"}], Correction)
+    assert client._client.chat.completions.calls == []
     client.close()

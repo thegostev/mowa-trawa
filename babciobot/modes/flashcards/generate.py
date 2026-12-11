@@ -110,7 +110,7 @@ class LlmWriter:
         )
         result: SentenceSet = self._llm.complete_json(
             WRITE_JOB,
-            [{"role": "system", "content": prompt}],
+            [{"role": "user", "content": prompt}],
             SentenceSet,
             model=self._model,
         )
@@ -136,7 +136,7 @@ class LlmChecker:
         )
         result: CheckResult = self._llm.complete_json(
             CHECK_JOB,
-            [{"role": "system", "content": prompt}],
+            [{"role": "user", "content": prompt}],
             CheckResult,
             model=self._model,
         )

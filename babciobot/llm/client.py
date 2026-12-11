@@ -89,6 +89,19 @@ def _json_instruction(schema_model: type[BaseModel]) -> str:
     )
 
 
+def _require_user_turn(job: str, messages: list[dict[str, str]]) -> None:
+    """Refuse a request with no user message before it is sent.
+
+    Ollama Cloud answers a system-only request with empty content (finish_reason
+    ``load``, 0 tokens), which would otherwise surface later as a baffling JSON error.
+    """
+    if not any(message.get("role") == "user" for message in messages):
+        raise LlmClientError(
+            f"Job {job!r} sent no user message. Ollama Cloud returns an empty answer for a "
+            "system-only request: put the prompt (or the input) in a user message."
+        )
+
+
 class LLMClient:
     """Config-driven OpenAI-compatible LLM client with retry + per-attempt logging.
 
@@ -174,6 +187,7 @@ class LLMClient:
         model: str | None,
         parse: Any,
     ) -> Any:
+        _require_user_turn(job, messages)
         model_id = self._resolve_model(job, model)
         max_attempts = self.max_retries + 1
         for attempt in range(1, max_attempts + 1):

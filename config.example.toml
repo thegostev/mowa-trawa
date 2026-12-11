@@ -30,7 +30,7 @@ db_path = "~/Projects/babciobot/data/babciobot.db"
 # `default` is the fallback for any job with no explicit entry below.
 default    = "deepseek-v4.1-flash"
 correction = "deepseek-v4.1-flash"  # efficient flash variant; good latency for per-message fixes
-grading    = "deepseek-v4.1-flash"  # set by Ania 13 Aug; T-08 (FYR-172) re-benchmarks and may swap
+grading    = "glm-5.3-flash"  # chosen 11 Dec; T-08 (FYR-172) re-benchmarks and may swap
 # Flashcards: the writer drafts Polish, the checker must be a DIFFERENT model (LAG-1174).
 flashcards_generate = "deepseek-v4.1-flash"  # LAG-535 benchmark pick
 flashcards_check    = "glm-5.3-flash"
