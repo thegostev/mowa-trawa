@@ -101,6 +101,20 @@ class MaterialsRepository:
         ).fetchone()
         return Material.from_row(row) if row is not None else None
 
+    def latest_posted_for(self, mode: str, group_slug: str) -> Material | None:
+        """Return the newest posted material for one mode and group, or None.
+
+        Read-only: the runner uses it to skip a run that would duplicate a post the
+        group just received (two triggers firing close together).
+        """
+        row = self._conn.execute(
+            f"SELECT {_MATERIAL_COLUMNS} FROM materials WHERE status = ? "
+            "AND mode = ? AND group_slug = ? "
+            "ORDER BY posted_at DESC, id DESC LIMIT 1",
+            (MaterialStatus.POSTED.value, mode, group_slug),
+        ).fetchone()
+        return Material.from_row(row) if row is not None else None
+
     def elements_for_mode(self, mode: str) -> tuple[str, ...]:
         """Return every item a mode has ever published, newest rows first.
 

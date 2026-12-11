@@ -163,6 +163,9 @@ max_words = 6
 # flashcards_check. They MUST differ: the writer drafts, a second model checks.
 # writer_model  = "deepseek-v4.1-flash"
 # checker_model = "glm-5.3-flash"
+# Refuse a second post from this mode in the same group within N minutes. Protects
+# against a manual test and an automation firing close together. 0 = no guard.
+min_minutes_between_runs = 60
 
 [modes.picture]
 # telc oral 1 (LAG-1177): one generated picture plus three speaking questions, posted
@@ -173,3 +176,5 @@ max_words = 6
 enabled = true
 # Model that writes the scene prompt; falls back to [models] picture_scene.
 # scene_model = "deepseek-v4.1-flash"
+# One picture per window: a second trigger within N minutes exits 0 without posting.
+min_minutes_between_runs = 60
