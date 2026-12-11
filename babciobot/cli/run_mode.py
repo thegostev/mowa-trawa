@@ -50,6 +50,9 @@ LOG = logging.getLogger("babciobot.mode_run")
 # Same name/format as babciobot.bot.logging_setup (cli may not import bot: layer rule).
 LOG_FILENAME = "babciobot.log"
 _HANDLER_TAG = "babciobot-mode-file"
+
+#: A group notice points at the log; it never forwards a provider's raw error body.
+MAX_NOTICE_CHARS = 200
 _FORMAT = "%(asctime)s %(levelname)-8s %(name)s %(message)s"
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -89,9 +92,17 @@ def _configure_logging(config: Config) -> Path:
     return log_path
 
 
+def _failure_line(mode_name: str, exc: BaseException) -> str:
+    """Return a one-line, bounded group notice; the full traceback stays in the log."""
+    detail = " ".join(str(exc).split())
+    if len(detail) > MAX_NOTICE_CHARS:
+        detail = detail[: MAX_NOTICE_CHARS - 1].rstrip() + "…"
+    return f"mode {mode_name} failed: {type(exc).__name__}: {detail}"
+
+
 def _notify_failure(poster: Poster, mode_name: str, exc: BaseException) -> None:
     """Try to post a short error line; a delivery failure must not mask the exit code."""
-    message = f"mode {mode_name} failed: {type(exc).__name__}: {exc}"
+    message = _failure_line(mode_name, exc)
     try:
         poster.post_error(message)
     except Exception:  # noqa: BLE001 - the exit code is the contract; this is best effort
