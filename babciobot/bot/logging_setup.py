@@ -12,6 +12,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from babciobot.config import Config
+from babciobot.logmask import MaskingFormatter
 
 LOG_FILENAME = "babciobot.log"
 _FORMAT = "%(asctime)s %(levelname)-8s %(name)s %(message)s"
@@ -47,7 +48,7 @@ def configure_logging(config: Config, *, console: bool = True) -> Path:
             encoding="utf-8",
         )
         file_handler.name = _HANDLER_TAG
-        file_handler.setFormatter(logging.Formatter(_FORMAT))
+        file_handler.setFormatter(MaskingFormatter(_FORMAT))
         root.addHandler(file_handler)
 
     if console and not any(
@@ -55,7 +56,7 @@ def configure_logging(config: Config, *, console: bool = True) -> Path:
         for h in root.handlers
     ):
         stream_handler = logging.StreamHandler()
-        stream_handler.setFormatter(logging.Formatter(_FORMAT))
+        stream_handler.setFormatter(MaskingFormatter(_FORMAT))
         root.addHandler(stream_handler)
 
     # httpx logs every getUpdates poll at INFO — one line per second is not signal.

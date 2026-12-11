@@ -23,6 +23,7 @@ from pathlib import Path
 from babciobot.cli.live import build_live
 from babciobot.config import Config, ConfigError, load_config
 from babciobot.db.schema import init_db
+from babciobot.logmask import MaskingFormatter
 from babciobot.modes import get_mode
 from babciobot.modes.base import (
     Clock,
@@ -74,7 +75,7 @@ def _configure_logging(config: Config) -> Path:
             encoding="utf-8",
         )
         handler.name = _HANDLER_TAG
-        handler.setFormatter(logging.Formatter(_FORMAT))
+        handler.setFormatter(MaskingFormatter(_FORMAT))
         root.addHandler(handler)
     # httpx logs every request URL at INFO, and a Telegram Bot API URL carries the bot
     # token (/bot<token>/...). Keep it at WARNING, as bot/logging_setup.py does.

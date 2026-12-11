@@ -42,6 +42,30 @@ tail -n 30 logs/babciobot.log                  # "starting @babciobot — long-p
 
 `make service-install-help` prints these commands without running them.
 
+### First start: macOS privacy prompt for `~/Documents`
+
+The checkout lives under `~/Documents`, which macOS protects. The first time launchd starts
+the bot, macOS may hold the process at a "python wants to access files in your Documents
+folder" prompt: `make service-status` says `running`, but nothing reaches any log and
+`/status` is silent. Click **Allow** on the Mac mini's screen. If no prompt shows, add the
+real interpreter (`realpath .venv/bin/python`) under System Settings → Privacy & Security →
+Full Disk Access, then `launchctl kickstart -k gui/$(id -u)/com.babciobot.bot`.
+
+## Rotate the bot token
+
+After `/revoke` in BotFather (or any time the token may have leaked):
+
+```bash
+bin/set-secret TELEGRAM_BOT_TOKEN       # paste the new token; input hidden, one line kept
+.venv/bin/python scripts/run_bot.py --check   # asks Telegram: must say "Telegram accepts"
+launchctl kickstart -k gui/$(id -u)/com.babciobot.bot
+```
+
+Do not hand-edit `.env` to add a second `TELEGRAM_BOT_TOKEN=` line: the loader keeps the
+**first** one, so the old token silently wins. A rejected token makes the service exit 3
+with `Telegram rejected the bot token` in `logs/launchd.err.log`, and launchd retries every
+30 s until the token is fixed. Log files mask every bot token as `<bot id>:<first 4>…`.
+
 ## Update / restart (edit → restart → verify)
 
 ```bash
@@ -103,4 +127,6 @@ Only Alex can test these, once, on the Mac mini:
    the group with a fresh uptime.
 2. `kickstart -k` → pid changes, `/status` uptime resets, no traceback in the logs.
 3. Reboot the Mac → the bot answers `/status` again without anyone starting it.
-4. Kill the process (`kill <pid>`) → launchd restarts it within ~30 s.
+4. Crash it (`kill -9 <pid>`) → launchd restarts it within ~30 s. Plain `kill` is **not**
+   a crash test: SIGTERM makes python-telegram-bot stop cleanly, `run_bot.py` exits 0,
+   and `SuccessfulExit: false` keeps a clean exit stopped.
