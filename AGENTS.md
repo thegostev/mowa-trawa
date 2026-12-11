@@ -34,7 +34,7 @@ babciobot/
   images/     ImageProvider protocol + gemini.py
   speech/     Transcriber protocol + superwhisper.py, mlx_whisper.py
   materials/  training material + coaching talk: dataclasses + repository
-  delivery/   send text / photo / spoiler / Discuss button
+  delivery/   send text / photo / spoiler / Work button
   coach/      persona, context builder, reply()
   modes/      base.py (Mode protocol + registry) + one subpackage per mode
   bot/        long-polling app; handlers parse and route to coach/
@@ -82,16 +82,31 @@ retired `session/` package, which LAG-1168 removed.
 
 ## Modes
 
-Each mode is a folder: `mode.py` with `name`, `build(ctx) -> MaterialDraft` (pure, no sending)
-and `on_reply(talk, text) -> str | None`; a `[modes.<name>]` config section; a
-`tests/unit/modes/test_<name>.py` with fake clients. Mode runs start from an outside
-scheduler (ADR 0001). `cli/run_mode.py` does the side effects the same way for every mode:
-load config → exit 0 if disabled → `build` → store (gets `material_id`) → `delivery.post`
-(the Discuss button needs the id) → mark posted → exit code.
+Each mode is a folder: `mode.py` with `name`, `build(ctx) -> MaterialDraft` (pure, no
+sending), `on_reply(talk, material, text) -> str | None` and `coach_brief(material) -> str`;
+a `[modes.<name>]` config section; a `tests/unit/modes/test_<name>.py` with fake clients.
+Mode runs start from an outside scheduler (ADR 0001). `cli/run_mode.py` does the side
+effects the same way for every mode: load config → exit 0 if disabled → `build` → store
+(gets `material_id`) → `delivery.post` (the Work button needs the id) → mark posted → exit
+code.
 
-Replies in a coaching talk: `bot/` routes the learner's message to `coach.reply()`.
-Open question (LAG-1180): how `coach.reply()` and the mode's `on_reply` split the work
-(who answers when `on_reply` returns `None`). Settle it before building `coach/`.
+Each group post carries a Work button (Заряджай); tapping it opens or reopens the talk for
+that material, history included (ADR 0003). A learner has at most one open talk: the button
+on another material closes the current one. The talk is sticky - plain DMs go to it, a new
+group post does not move it - and it closes lazily after `[coach] talk_idle_minutes` (60)
+with no messages: the bot notices on her next message, never on a timer. A plain DM with no
+open talk asks on return when a previous material talk exists, otherwise it starts a free
+chat. Learner commands in the DM go to the bot first: `/dalej` and `/zglos` are forwarded to
+the mode, `/koniec` closes the talk, `/pomoc` lists them; `/chuj` is a hidden easter egg
+with its own LLM job.
+
+Replies in a coaching talk (ADR 0002): every LLM answer goes through `coach.reply()`; modes
+never call the LLM in a talk. A DM is handled in this order: bot commands → the mode's
+`on_reply` (only while a material talk is open) → `coach.reply()`. `on_reply` returns an
+answer for what needs no LLM; `None` defers to the coach. `coach_brief(material)` tells the
+coach how the material and its answer key are shown; learner data (coach language, exam
+date, streak) stays in `coach/`. Context for a material talk is the persona plus
+`coach_brief(material)` plus that talk's turns; free chat has no material.
 
 LLM, ImageProvider, Transcriber, Telegram sender and Clock sit behind `Protocol`s, each
 with a fake. Fakes live in `tests/unit/conftest.py` today; move them to `tests/fakes.py`
@@ -108,6 +123,6 @@ Git holds no personal data. Fake learners everywhere in code, tests and docs: **
 - `LLMClient` is sync: call it with `asyncio.to_thread` from handlers.
 - Mode scripts use a plain `Bot`; only `bot/` runs the long-polling `Application`. One
   SQLite file in WAL mode, keep writes short.
-- Spoilers: HTML parse mode, `<tg-spoiler>`. Discuss button URL: see `CONTEXT.md`.
+- Spoilers: HTML parse mode, `<tg-spoiler>`. Work button URL: see `CONTEXT.md`.
 - Schema change: bump `SCHEMA_VERSION`; data is disposable. Re-run the benchmark when the
   coach prompt or model changes: the golden set is the drift check.

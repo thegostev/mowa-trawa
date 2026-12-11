@@ -28,16 +28,31 @@ conversation.
 **Material draft** (`MaterialDraft`) - what a mode's `build` returns before storage: the
 mode name, the text and the answer key. Stored, it becomes a training material with an id.
 
-**Coaching talk** (`talk`) - the private conversation tied to one training material.
-Replaces the old word "session". A talk has turns. The learner opens it with the Discuss
-button; a plain DM with no Discuss goes to the latest material (LAG-1169). Open question
-(LAG-1180): after Discuss on material X, a new run posts Y - does the next plain DM go to
-X or Y?
+**Coaching talk** (`talk`) - the private conversation about one training material, or a
+free chat when it has no material. Replaces the old word "session". A talk has turns. Each
+group post has a Work button; tapping it opens a talk about that material with no questions
+asked. A learner has at most one open talk: the Work button on another material closes the
+current one and opens a talk for the new material. A talk is sticky - plain DMs go to it,
+and a new group post does not move it. It closes lazily after `talk_idle_minutes` of
+silence: nothing happens at the mark, the bot sees the talk is stale on her next message
+and closes it then, and never sends on its own. Tapping the Work button on an old
+material again reopens that talk with its full history. There is no "latest material"
+fallback.
+
+**Free chat** - a coaching talk with no material (`material_id` NULL). The coach answers
+with the persona and that talk's recent turns; the idle and reopen rules are the same as
+for any talk.
+
+**Ask on return** - a plain DM with no open talk, when a previous material talk exists,
+gets two buttons: "Продовжити: <material>" (reopen the latest talk) and "Поговорити з
+тренером" (free chat). Her message is kept and answered in the chosen path once she taps.
+With no previous material talk, the DM goes straight to free chat.
 
 **Mode** - a learning activity with its own script, config section and folder under
-`babciobot/modes/`. Planned: flashcards, picture (describe a generated scene),
-presentation (telc oral presentation practice), teach (explain one concept; not defined
-yet), heartbeat.
+`babciobot/modes/`. Every mode gives `build` (make a material), `on_reply` (answer without
+the LLM) and `coach_brief` (how the coach shows its material and answer key). Planned:
+flashcards, picture (describe a generated scene), presentation (telc oral presentation
+practice), teach (explain one concept; not defined yet), heartbeat.
 
 **Mode run** - one execution of a mode script, started by the outside scheduler. Produces
 one training material, posts it, exits. Exception: heartbeat makes no training material.
@@ -58,7 +73,9 @@ conversation, whatever its content.
 ## Coaching
 
 **Coach** - the persona that replies in coaching talk. Speaks Ukrainian by default, teaches
-Polish, improves what the learner wrote instead of replacing it.
+Polish, improves what the learner wrote instead of replacing it. Every LLM answer in a talk
+goes through `coach.reply()`; modes never call the LLM in a talk. Material data (through
+`coach_brief`) and learner data (coach language, exam date, streak) meet only in `coach/`.
 
 **Coach language** - the language the coach speaks to a learner. A per-learner setting.
 
@@ -66,6 +83,15 @@ Polish, improves what the learner wrote instead of replacing it.
 its own prompt and response schema. Logged in `llm_calls`.
 
 **Correction** - a fix to one Polish sentence, returned by the `correction` LLM job.
+
+**Learner command** - a short Polish slash command, DM only, Latin letters only (Telegram
+does not allow `ł`, `ś`): `/dalej` next item, `/zglos` flag this item as wrong, `/koniec`
+close the open talk now, `/pomoc` list the commands. `/chuj` is a hidden easter egg - one
+modern Polish street-slang joke plus its Ukrainian translation; not in `/pomoc`, not in
+Telegram's `/` menu, its own LLM job.
+
+**Talk idle time** - `[coach] talk_idle_minutes` in `config.toml`, minutes of silence after
+which a talk is closed (60 today). The close is lazy; see "Coaching talk".
 
 **Golden set** - a committed set of verified Polish corrections, with controls that must be
 left untouched. The drift check for any prompt or model change.
@@ -77,11 +103,12 @@ left untouched. The drift check for any prompt or model change.
 
 ## Delivery and scheduling
 
-**Delivery** - the module that sends text, photos, spoilers and Discuss buttons to
+**Delivery** - the module that sends text, photos, spoilers and Work buttons to
 Telegram. One-shot `Bot`, no polling.
 
-**Discuss button** - inline deep link `https://t.me/<bot_username>?start=m<material_id>`
-that opens coaching talk for one material.
+**Work button** - inline button labelled Заряджай, a deep link
+`https://t.me/<bot_username>?start=m<material_id>` that opens or reopens the coaching talk
+for one material.
 
 **Scheduler** - whatever starts mode scripts: Apple Shortcuts on the always-on Mac
 (ADR 0001). Outside the bot.

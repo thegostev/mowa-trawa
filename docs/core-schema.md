@@ -112,7 +112,7 @@ CREATE TABLE IF NOT EXISTS talks (
     learner_id INTEGER NOT NULL REFERENCES learners(id) ON DELETE CASCADE,
     material_id INTEGER NOT NULL REFERENCES materials(id) ON DELETE CASCADE,
     started_at TEXT NOT NULL,           -- when the learner opened the talk
-    last_active_at TEXT NOT NULL,       -- last turn or Discuss tap
+    last_active_at TEXT NOT NULL,       -- last turn or Work button tap
     closed_at TEXT                      -- NULL while the talk is active
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_talks_open
@@ -126,7 +126,7 @@ old `sessions` table was reaching for, cut down to what a conversation needs: wh
 what, when it started, when it was last active, and whether it is closed. There is no
 scheduled slot, no timeout sweep, no missed-occurrence state.
 
-The partial unique index makes the Discuss button idempotent: tapping it twice reuses the
+The partial unique index makes the Work button idempotent: tapping it twice reuses the
 open talk, while a closed talk allows a fresh one later. `ON DELETE CASCADE` means a
 deleted learner or material takes its talks with it, which is right — a talk has no
 meaning without both.

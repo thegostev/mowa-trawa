@@ -107,7 +107,7 @@ bin/run-mode heartbeat             # weekly liveness post; stores no material
 For the heartbeat (LAG-370), add a second Shortcut with the same line but `heartbeat`,
 scheduled once a week (e.g. Monday 09:00). It posts a short status line to the group with
 the number of materials posted in the last 7 days and the last post time (both in UTC), so
-a silent bot is noticed within days. It stores no material and has no Discuss button.
+a silent bot is noticed within days. It stores no material and has no Work button.
 
 Exit codes are the contract: **0** for a successful run *and* for a mode with
 `enabled = false` in `[modes.<name>]` (it logs `disabled` and does nothing), **1** for any
@@ -193,7 +193,7 @@ happened. Crash restarts come from `KeepAlive` plus a 30 s `ThrottleInterval`. L
 A mode run produces one **training material**: a flashcards set, a picture plus scene
 prompt, or a presentation topic, with an answer key the coach can compare against. The
 material is posted to the group; a learner opens a **coaching talk** about it from the
-Discuss button and the conversation continues in a private chat. The talk records who,
+Work button and the conversation continues in a private chat. The talk records who,
 about what, when it started, and when it was last active. Storage lives in
 `babciobot/materials/`; the tables it writes are in `docs/core-schema.md`.
 
