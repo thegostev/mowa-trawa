@@ -32,13 +32,16 @@ class MaterialStatus(str, Enum):
 class Material:
     """One training material produced by a mode run.
 
-    ``content_json`` and ``answer_key_json`` are opaque JSON text: each mode owns its
-    shape, and the core schema stays pedagogy-agnostic. ``answer_key_json`` is what the
-    learner should have said, so the coach can compare.
+    ``group_slug`` is the ``[groups.<slug>]`` key the material belongs to, so every
+    material knows which group's chat it was posted to (LAG-1201). ``content_json`` and
+    ``answer_key_json`` are opaque JSON text: each mode owns its shape, and the core
+    schema stays pedagogy-agnostic. ``answer_key_json`` is what the learner should have
+    said, so the coach can compare.
     """
 
     id: int
     mode: str
+    group_slug: str
     content_json: str
     answer_key_json: str | None
     group_message_id: int | None
@@ -52,6 +55,7 @@ class Material:
         return cls(
             id=int(row["id"]),
             mode=row["mode"],
+            group_slug=row["group_slug"],
             content_json=row["content_json"],
             answer_key_json=row["answer_key_json"],
             group_message_id=row["group_message_id"],

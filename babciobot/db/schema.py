@@ -30,7 +30,7 @@ from babciobot.db.migrations import missing_steps, steps_between
 # Bumped only when the DDL below changes in a way an existing database cannot satisfy by
 # re-running ``init_db``. Stamped into ``PRAGMA user_version``. Every bump needs a step in
 # ``babciobot/db/migrations.py``; see ``docs/core-schema.md``.
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 
 class SchemaError(Exception):
@@ -74,10 +74,13 @@ CREATE TABLE IF NOT EXISTS learners (
 # against, and where it landed in the group. Content is opaque JSON text owned by the
 # mode; the core only stores it. ``status`` distinguishes a material that crashed before
 # the Telegram send (``created``) from one the group actually saw (``posted``).
+# ``group_slug`` is the ``[groups.<slug>]`` key the run posted for (LAG-1201); the empty
+# default exists only so a v4 row can be migrated without inventing a group.
 CREATE_MATERIALS_SQL = """
 CREATE TABLE IF NOT EXISTS materials (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     mode TEXT NOT NULL,
+    group_slug TEXT NOT NULL DEFAULT '',
     content_json TEXT NOT NULL,
     answer_key_json TEXT,
     group_message_id INTEGER,

@@ -32,8 +32,8 @@ the convention `babciobot/llm/logging.py` established.
 
 ## Schema versioning: `PRAGMA user_version` + ordered migrations
 
-The version is stamped in `PRAGMA user_version` (currently `4` — `error_reports` was added
-for the flagged set). `init_db` **refuses a database stamped higher** than the code knows,
+The version is stamped in `PRAGMA user_version` (currently `5` — `materials` gained its
+group key for LAG-1201). `init_db` **refuses a database stamped higher** than the code knows,
 because continuing would corrupt what newer code wrote. A **lower** stamp is upgraded by
 `babciobot/db/migrations.py`: `MIGRATIONS[n]` holds the statements from version `n` to
 `n + 1`, and `init_db` runs every step above the stamped version, the normal DDL and the
@@ -46,7 +46,8 @@ A lower stamp with **no path** (a missing step) is refused, because
   added. Change a table later with a new step, never by editing an old one.
 - Every `SCHEMA_VERSION` bump needs its step; `test_every_version_bump_has_a_migration_step`
   fails otherwise.
-- Steps that exist: `3 -> 4` (create `error_reports` and its two indexes; additive).
+- Steps that exist: `3 -> 4` (create `error_reports` and its two indexes; additive) and
+  `4 -> 5` (add `materials.group_slug`, defaulting old rows to `''`; additive).
 - The forward guard stays: a stale copy of the bot (an old launchd job that did not get
   restarted) refuses to write to a database a newer version created.
 
@@ -81,6 +82,7 @@ key `group_chat_id`.
 CREATE TABLE IF NOT EXISTS materials (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     mode TEXT NOT NULL,                 -- "flashcards" | "picture" | "presentation" | ...
+    group_slug TEXT NOT NULL DEFAULT '',-- [groups.<slug>] key this material belongs to
     content_json TEXT NOT NULL,         -- opaque JSON owned by the mode
     answer_key_json TEXT,               -- what the learner should have said, or NULL
     group_message_id INTEGER,           -- Telegram message id in the group
@@ -96,6 +98,8 @@ CREATE INDEX IF NOT EXISTS ix_materials_mode_status ON materials(mode, status);
 One row per mode run: the content the mode produced, the answer key the coach compares a
 drill against, and where it landed in the group. `content_json` and `answer_key_json` are
 opaque to the core — each mode owns the shape, so no pedagogy leaks into the foundation.
+`group_slug` is the `[groups.<slug>]` key the run served (LAG-1201); it is `''` only for
+rows migrated from v4, which ran before groups existed.
 
 `status` makes a crashed delivery visible. A row in `created` with no `posted_at` is a
 material that never reached Telegram; `mark_posted` moves it to `posted` with the group

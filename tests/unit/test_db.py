@@ -125,7 +125,7 @@ def test_refuses_older_schema_version_with_no_migration_path(tmp_path):
 
 
 def _make_v3_database(path) -> None:
-    """A database exactly as schema v3 left it: every table but error_reports."""
+    """A database exactly as schema v3 left it: every table, minus error_reports, no group key."""
     with connect(path) as conn:
         for table in TABLES:
             if table.name == "error_reports":
@@ -133,7 +133,21 @@ def _make_v3_database(path) -> None:
             conn.execute(table.ddl)
             for index_sql in table.indexes:
                 conn.execute(index_sql)
+        # v3 materials had no group key; the current DDL does (LAG-1201).
+        conn.execute("ALTER TABLE materials DROP COLUMN group_slug;")
         conn.execute("PRAGMA user_version = 3;")
+        conn.commit()
+
+
+def _make_v4_database(path) -> None:
+    """A database exactly as schema v4 left it: every table, materials without the group key."""
+    with connect(path) as conn:
+        for table in TABLES:
+            conn.execute(table.ddl)
+            for index_sql in table.indexes:
+                conn.execute(index_sql)
+        conn.execute("ALTER TABLE materials DROP COLUMN group_slug;")
+        conn.execute("PRAGMA user_version = 4;")
         conn.commit()
 
 
@@ -162,6 +176,25 @@ def test_migrates_v3_database_to_current_and_keeps_data(tmp_path):
         assert {"ix_error_reports_created", "ix_error_reports_learner"} <= indexes
         assert conn.execute("SELECT id FROM materials").fetchone()["id"] == material_id
     init_db(db)  # and stays idempotent afterwards
+
+
+def test_migrates_v4_database_and_defaults_the_group_key(tmp_path):
+    """The live v4 file gains group_slug; old rows keep an empty key, nothing is lost."""
+    db = tmp_path / "bot.db"
+    _make_v4_database(db)
+    with connect(db) as conn:
+        material_id = _new_material(conn)
+        conn.commit()
+
+    init_db(db)
+
+    with connect(db) as conn:
+        assert schema_version(conn) == SCHEMA_VERSION
+        row = conn.execute(
+            "SELECT id, group_slug FROM materials WHERE id = ?", (material_id,)
+        ).fetchone()
+    assert row["id"] == material_id
+    assert row["group_slug"] == ""
 
 
 def test_migration_and_stamp_land_in_one_transaction(tmp_path, monkeypatch):
@@ -208,6 +241,7 @@ def test_materials_store_the_delivery_facts(tmp_path):
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(materials);")}
     assert {
         "mode",
+        "group_slug",
         "content_json",
         "answer_key_json",
         "group_message_id",

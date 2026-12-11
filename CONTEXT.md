@@ -14,8 +14,10 @@ training material belongs to one group. Today one group runs (Ania + Piotr). Ord
 chatter does not reach the bot (privacy mode).
 
 **Group settings** - which training plugins a group gets, with their params. Defaults apply
-where a group sets nothing. Set by the human in `config.toml` today; times still live in
-the scheduler.
+where a group sets nothing. `[groups.<slug>]` in `config.toml` carries the group's chat id
+and per-plugin overrides over `[modes.<name>]`; the slug is the key stored on every
+training material, and `bin/run-mode <mode> --group <slug>` picks it. Set by the human;
+times still live in the scheduler.
 
 **Catalog** - (future) the group's chosen set of training plugins and day parts, picked by
 the user with buttons, like filling a cart. Reconfigurable. Not built; see the PRD.

@@ -350,7 +350,7 @@ def test_store_persists_hidden_and_elements(tmp_path: Any) -> None:
         repository = MaterialsRepository(conn)
         from babciobot.cli.live import RepositoryMaterialStore
 
-        store = RepositoryMaterialStore(repository)
+        store = RepositoryMaterialStore(repository, group_slug="ania-piotr")
         store.save(
             MaterialDraft(
                 mode="flashcards",

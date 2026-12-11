@@ -53,6 +53,7 @@ def learner_id(conn):
 def test_create_returns_a_stored_material(repo):
     material = repo.create(
         mode="flashcards",
+        group_slug="ania-piotr",
         content_json='{"cards": []}',
         answer_key_json=None,
         now_iso=utc_now_iso(),
@@ -68,6 +69,29 @@ def test_create_returns_a_stored_material(repo):
     assert material.created_at
 
 
+def test_create_stores_the_group_key(repo):
+    """Every material belongs to one group; the slug is the stable key (LAG-1201)."""
+    material = repo.create(
+        mode="flashcards",
+        group_slug="ania-piotr",
+        content_json="{}",
+        now_iso=utc_now_iso(),
+    )
+    assert material.group_slug == "ania-piotr"
+    assert repo.get(material.id).group_slug == "ania-piotr"
+
+
+def test_create_rejects_an_empty_group_key(repo):
+    """A material with no group could never be routed; refuse it at the edge."""
+    with pytest.raises(ValueError, match="group_slug"):
+        repo.create(
+            mode="flashcards",
+            group_slug="  ",
+            content_json="{}",
+            now_iso=utc_now_iso(),
+        )
+
+
 def test_get_returns_none_for_unknown_id(repo):
     assert repo.get(999) is None
 
@@ -75,6 +99,7 @@ def test_get_returns_none_for_unknown_id(repo):
 def test_get_round_trips_the_material(repo):
     created = repo.create(
         mode="picture",
+        group_slug="ania-piotr",
         content_json='{"scene": "rynek"}',
         answer_key_json='{"answer": "rynek"}',
         now_iso="2026-12-10T08:00:00+00:00",
@@ -83,8 +108,20 @@ def test_get_round_trips_the_material(repo):
 
 
 def test_latest_returns_the_newest_material(repo):
-    repo.create(mode="flashcards", content_json="{}", answer_key_json=None, now_iso="2026-12-09T08:00:00+00:00")
-    newest = repo.create(mode="picture", content_json="{}", answer_key_json=None, now_iso="2026-12-10T08:00:00+00:00")
+    repo.create(
+        mode="flashcards",
+        group_slug="ania-piotr",
+        content_json="{}",
+        answer_key_json=None,
+        now_iso="2026-12-09T08:00:00+00:00",
+    )
+    newest = repo.create(
+        mode="picture",
+        group_slug="ania-piotr",
+        content_json="{}",
+        answer_key_json=None,
+        now_iso="2026-12-10T08:00:00+00:00",
+    )
     assert repo.latest() == newest
 
 
@@ -93,7 +130,9 @@ def test_latest_returns_none_when_nothing_was_created(repo):
 
 
 def test_mark_posted_stamps_the_group_message_and_time(repo):
-    material = repo.create(mode="flashcards", content_json="{}", answer_key_json=None, now_iso=utc_now_iso())
+    material = repo.create(
+        mode="flashcards", group_slug="ania-piotr", content_json="{}", answer_key_json=None, now_iso=utc_now_iso()
+    )
     posted_at = "2026-12-10T08:05:00+00:00"
     assert repo.mark_posted(material.id, group_message_id=4242, now_iso=posted_at) is True
 
@@ -105,7 +144,9 @@ def test_mark_posted_stamps_the_group_message_and_time(repo):
 
 
 def test_mark_posted_is_not_repeatable(repo):
-    material = repo.create(mode="flashcards", content_json="{}", answer_key_json=None, now_iso=utc_now_iso())
+    material = repo.create(
+        mode="flashcards", group_slug="ania-piotr", content_json="{}", answer_key_json=None, now_iso=utc_now_iso()
+    )
     assert repo.mark_posted(material.id, group_message_id=1, now_iso=utc_now_iso()) is True
     assert repo.mark_posted(material.id, group_message_id=2, now_iso=utc_now_iso()) is False
     stored = repo.get(material.id)
@@ -115,7 +156,11 @@ def test_mark_posted_is_not_repeatable(repo):
 def test_set_message_ids_adds_the_list_to_content_json(repo):
     """A multi-message material keeps every message id beside its text (LAG-1214)."""
     material = repo.create(
-        mode="flashcards", content_json='{"text": "x"}', answer_key_json=None, now_iso=utc_now_iso()
+        mode="flashcards",
+        group_slug="ania-piotr",
+        content_json='{"text": "x"}',
+        answer_key_json=None,
+        now_iso=utc_now_iso(),
     )
 
     repo.set_message_ids(material.id, message_ids=(101, 102, 103))
@@ -133,10 +178,18 @@ def test_set_message_ids_rejects_an_unknown_material(repo):
 
 def test_latest_posted_skips_created_and_failed_materials(repo):
     created = repo.create(
-        mode="flashcards", content_json="{}", answer_key_json=None, now_iso="2026-12-10T08:00:00+00:00"
+        mode="flashcards",
+        group_slug="ania-piotr",
+        content_json="{}",
+        answer_key_json=None,
+        now_iso="2026-12-10T08:00:00+00:00",
     )
     posted = repo.create(
-        mode="picture", content_json="{}", answer_key_json=None, now_iso="2026-12-10T09:00:00+00:00"
+        mode="picture",
+        group_slug="ania-piotr",
+        content_json="{}",
+        answer_key_json=None,
+        now_iso="2026-12-10T09:00:00+00:00",
     )
     repo.mark_posted(posted.id, group_message_id=1, now_iso="2026-12-10T09:05:00+00:00")
     repo.mark_failed(created.id)
@@ -146,19 +199,35 @@ def test_latest_posted_skips_created_and_failed_materials(repo):
 
 
 def test_latest_posted_returns_none_when_nothing_was_posted(repo):
-    repo.create(mode="flashcards", content_json="{}", answer_key_json=None, now_iso=utc_now_iso())
+    repo.create(
+        mode="flashcards", group_slug="ania-piotr", content_json="{}", answer_key_json=None, now_iso=utc_now_iso()
+    )
     assert repo.latest_posted() is None
 
 
 def test_count_posted_since_counts_only_posted_materials_in_the_window(repo):
-    old = repo.create(mode="flashcards", content_json="{}", answer_key_json=None, now_iso="2026-12-01T08:00:00+00:00")
+    old = repo.create(
+        mode="flashcards",
+        group_slug="ania-piotr",
+        content_json="{}",
+        answer_key_json=None,
+        now_iso="2026-12-01T08:00:00+00:00",
+    )
     repo.mark_posted(old.id, group_message_id=1, now_iso="2026-12-01T08:05:00+00:00")
     recent = repo.create(
-        mode="picture", content_json="{}", answer_key_json=None, now_iso="2026-12-09T08:00:00+00:00"
+        mode="picture",
+        group_slug="ania-piotr",
+        content_json="{}",
+        answer_key_json=None,
+        now_iso="2026-12-09T08:00:00+00:00",
     )
     repo.mark_posted(recent.id, group_message_id=2, now_iso="2026-12-09T08:05:00+00:00")
     never_posted = repo.create(
-        mode="picture", content_json="{}", answer_key_json=None, now_iso="2026-12-09T09:00:00+00:00"
+        mode="picture",
+        group_slug="ania-piotr",
+        content_json="{}",
+        answer_key_json=None,
+        now_iso="2026-12-09T09:00:00+00:00",
     )
     repo.mark_failed(never_posted.id)
 
@@ -167,7 +236,9 @@ def test_count_posted_since_counts_only_posted_materials_in_the_window(repo):
 
 
 def test_mark_failed_keeps_the_material_out_of_the_posted_state(repo):
-    material = repo.create(mode="flashcards", content_json="{}", answer_key_json=None, now_iso=utc_now_iso())
+    material = repo.create(
+        mode="flashcards", group_slug="ania-piotr", content_json="{}", answer_key_json=None, now_iso=utc_now_iso()
+    )
     assert repo.mark_failed(material.id) is True
     stored = repo.get(material.id)
     assert stored is not None and stored.status is MaterialStatus.FAILED
@@ -178,7 +249,9 @@ def test_mark_failed_keeps_the_material_out_of_the_posted_state(repo):
 
 
 def _material(repo: MaterialsRepository) -> Material:
-    return repo.create(mode="flashcards", content_json="{}", answer_key_json=None, now_iso=utc_now_iso())
+    return repo.create(
+        mode="flashcards", group_slug="ania-piotr", content_json="{}", answer_key_json=None, now_iso=utc_now_iso()
+    )
 
 
 def test_open_talk_creates_an_active_talk(repo, learner_id):
@@ -204,12 +277,8 @@ def test_open_talk_reuses_the_active_talk_for_the_same_material(repo, learner_id
 
 
 def test_open_talk_for_a_different_material_is_a_different_talk(repo, learner_id):
-    first = repo.open_talk(
-        learner_id=learner_id, material_id=_material(repo).id, now_iso=utc_now_iso()
-    )
-    second = repo.open_talk(
-        learner_id=learner_id, material_id=_material(repo).id, now_iso=utc_now_iso()
-    )
+    first = repo.open_talk(learner_id=learner_id, material_id=_material(repo).id, now_iso=utc_now_iso())
+    second = repo.open_talk(learner_id=learner_id, material_id=_material(repo).id, now_iso=utc_now_iso())
     assert first.id != second.id
 
 
@@ -241,9 +310,7 @@ def test_find_talk_returns_none_when_the_learner_never_opened_it(repo, learner_i
 
 
 def test_touch_talk_bumps_last_active(repo, learner_id):
-    talk = repo.open_talk(
-        learner_id=learner_id, material_id=_material(repo).id, now_iso="2026-12-10T09:00:00+00:00"
-    )
+    talk = repo.open_talk(learner_id=learner_id, material_id=_material(repo).id, now_iso="2026-12-10T09:00:00+00:00")
     assert repo.touch_talk(talk.id, now_iso="2026-12-10T09:45:00+00:00") is True
     stored = repo.get_talk(talk.id)
     assert stored is not None and stored.last_active_at == "2026-12-10T09:45:00+00:00"

@@ -19,7 +19,8 @@ from collections.abc import Sequence
 from babciobot.materials.models import Material, MaterialStatus, Talk
 
 _MATERIAL_COLUMNS = (
-    "id, mode, content_json, answer_key_json, group_message_id, status, created_at, posted_at"
+    "id, mode, group_slug, content_json, answer_key_json, group_message_id, status, "
+    "created_at, posted_at"
 )
 _TALK_COLUMNS = "id, learner_id, material_id, started_at, last_active_at, closed_at"
 
@@ -40,6 +41,7 @@ class MaterialsRepository:
         self,
         *,
         mode: str,
+        group_slug: str,
         content_json: str,
         answer_key_json: str | None = None,
         now_iso: str,
@@ -48,15 +50,31 @@ class MaterialsRepository:
 
         Args:
             mode: Mode name, e.g. ``"flashcards"``.
+            group_slug: ``[groups.<slug>]`` key this run posted for (LAG-1201).
             content_json: Opaque JSON the mode produced for delivery.
             answer_key_json: Opaque JSON the coach compares the drill against, or None.
             now_iso: ISO8601 UTC value for ``created_at``.
+
+        Raises:
+            ValueError: if ``group_slug`` is empty — a material with no group could never
+                be routed.
         """
+        slug = group_slug.strip()
+        if not slug:
+            raise ValueError("create needs a non-empty group_slug.")
         with self._conn:
             cur = self._conn.execute(
-                "INSERT INTO materials (mode, content_json, answer_key_json, status, created_at) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (mode, content_json, answer_key_json, MaterialStatus.CREATED.value, now_iso),
+                "INSERT INTO materials "
+                "(mode, group_slug, content_json, answer_key_json, status, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    mode,
+                    slug,
+                    content_json,
+                    answer_key_json,
+                    MaterialStatus.CREATED.value,
+                    now_iso,
+                ),
             )
         material_id = int(cur.lastrowid or 0)
         stored = self.get(material_id)

@@ -206,7 +206,121 @@ def test_defaults_when_new_sections_absent(tmp_path):
     assert cfg.telegram.token_env_var == "TELEGRAM_BOT_TOKEN"
     assert cfg.chats.allowed_ids() == set()
     assert cfg.learners == {}
+    assert cfg.groups == {}
     assert cfg.logs.dir == tmp_path / "logs"
+
+
+# ---------------------------------------------------------- groups (LAG-1201)
+
+GROUPS_TOML = (
+    MINIMAL_LLM
+    + "[chats]\ngroup = -100111\n"
+    + "[modes.flashcards]\nenabled = true\ncount = 3\nmin_words = 2\n"
+    + "[groups.ania-piotr]\nchat_id = -100222\n"
+    + "[groups.ania-piotr.modes.flashcards]\ncount = 4\nenabled = false\n"
+)
+
+
+def test_groups_parse_chat_id_and_mode_overrides(tmp_path):
+    """A group carries its own chat id and per-plugin overrides, keyed by slug."""
+    cfg = load_config(_write(tmp_path / "c.toml", GROUPS_TOML), load_secrets=False)
+
+    group = cfg.groups["ania-piotr"]
+    assert group.chat_id == -100222
+    assert group.modes["flashcards"].enabled is False
+    assert group.modes["flashcards"].settings == {"count": 4}
+
+
+def test_group_overrides_merge_over_mode_defaults(tmp_path):
+    """Group settings win key by key; anything omitted falls back to [modes.<name>]."""
+    cfg = load_config(_write(tmp_path / "c.toml", GROUPS_TOML), load_secrets=False)
+
+    default = cfg.mode_config("flashcards")
+    effective = cfg.for_group(cfg.groups["ania-piotr"]).mode_config("flashcards")
+
+    assert (default.enabled, default.settings) == (True, {"count": 3, "min_words": 2})
+    assert effective.enabled is False
+    assert effective.settings == {"count": 4, "min_words": 2}
+
+
+def test_for_group_leaves_the_shared_config_untouched(tmp_path):
+    """Resolving one group must not mutate the defaults other runs read."""
+    cfg = load_config(_write(tmp_path / "c.toml", GROUPS_TOML), load_secrets=False)
+
+    cfg.for_group(cfg.groups["ania-piotr"])
+
+    assert cfg.mode_config("flashcards").enabled is True
+    assert cfg.mode_config("flashcards").settings["count"] == 3
+
+
+def test_group_without_chat_id_inherits_chats_group(tmp_path):
+    """One chat id in [chats] is enough until the group table carries its own."""
+    path = _write(
+        tmp_path / "c.toml", MINIMAL_LLM + "[chats]\ngroup = -100111\n[groups.a]\n"
+    )
+    cfg = load_config(path, load_secrets=False)
+    assert cfg.groups["a"].chat_id == -100111
+
+
+def test_resolve_group_uses_the_only_configured_group(tmp_path):
+    cfg = load_config(_write(tmp_path / "c.toml", GROUPS_TOML), load_secrets=False)
+    assert cfg.resolve_group(None).slug == "ania-piotr"
+
+
+def test_resolve_group_requires_a_slug_when_several_exist(tmp_path):
+    path = _write(
+        tmp_path / "c.toml", MINIMAL_LLM + "[groups.a]\nchat_id = -1\n[groups.b]\nchat_id = -2\n"
+    )
+    cfg = load_config(path, load_secrets=False)
+
+    with pytest.raises(ConfigError, match="--group"):
+        cfg.resolve_group(None)
+    assert cfg.resolve_group("b").chat_id == -2
+
+
+def test_resolve_group_unknown_slug_lists_known_groups(tmp_path):
+    cfg = load_config(_write(tmp_path / "c.toml", GROUPS_TOML), load_secrets=False)
+
+    with pytest.raises(ConfigError, match="ania-piotr"):
+        cfg.resolve_group("nope")
+
+
+def test_resolve_group_without_groups_falls_back_to_chats_group(tmp_path):
+    """An existing config.toml keeps running: the one group is the [chats] group."""
+    path = _write(tmp_path / "c.toml", MINIMAL_LLM + "[chats]\ngroup = -100111\n")
+    cfg = load_config(path, load_secrets=False)
+
+    group = cfg.resolve_group(None)
+    assert (group.slug, group.chat_id) == ("main", -100111)
+
+
+def test_resolve_group_without_groups_or_chat_id_uses_the_unset_sentinel(tmp_path):
+    """A dry run needs no chat id; it still resolves to a group to print."""
+    cfg = load_config(_write(tmp_path / "c.toml", MINIMAL_LLM), load_secrets=False)
+    assert cfg.resolve_group(None).chat_id == UNSET_CHAT_ID
+
+
+def test_group_body_must_be_a_table(tmp_path):
+    path = _write(tmp_path / "c.toml", MINIMAL_LLM + "[groups]\na = 5\n")
+    with pytest.raises(ConfigError, match="\\[groups.a\\]"):
+        load_config(path, load_secrets=False)
+
+
+def test_group_mode_enabled_must_be_boolean(tmp_path):
+    path = _write(
+        tmp_path / "c.toml",
+        MINIMAL_LLM + "[groups.a]\nchat_id = -1\n[groups.a.modes.flashcards]\nenabled = 'yes'\n",
+    )
+    with pytest.raises(ConfigError, match="enabled"):
+        load_config(path, load_secrets=False)
+
+
+def test_real_example_config_shows_one_fake_group():
+    """The committed example is the shape a human copies: one group with fake values."""
+    cfg = load_config(REPO_CONFIG, load_secrets=False)
+    assert len(cfg.groups) == 1
+    group = next(iter(cfg.groups.values()))
+    assert group.slug and group.chat_id != UNSET_CHAT_ID
 
 
 def test_get_bot_token_from_env(tmp_config, monkeypatch):

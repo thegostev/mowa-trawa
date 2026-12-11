@@ -1,11 +1,17 @@
 """Run one mode once and exit — the stable command Apple Shortcuts calls.
 
 The runner is the only place a run has side effects. Material modes take one path
-(AGENTS.md): load config -> exit 0 if disabled -> build -> store -> post -> mark posted.
-A mode with ``produces_material = False`` (heartbeat) instead builds a short report and
-posts it, storing nothing and attaching no Discuss button. Exit codes are part of the
-contract either way: 0 for success *and* for a mode switched off in config, 1 for any
-failure. ``--dry-run`` builds and previews without storing or sending.
+(AGENTS.md): resolve the group -> load config -> exit 0 if disabled -> build -> store ->
+post -> mark posted. A mode with ``produces_material = False`` (heartbeat) instead builds
+a short report and posts it, storing nothing and attaching no Discuss button. Exit codes
+are part of the contract either way: 0 for success *and* for a mode switched off in
+config, 1 for any failure. ``--dry-run`` builds and previews without storing or sending.
+
+Every run serves one group: ``--group <slug>`` picks a ``[groups.<slug>]`` table; with
+exactly one configured it may be left out, and a config predating LAG-1201 resolves to a
+legacy ``main`` group built from ``[chats] group``. The group supplies the mode's settings
+(over ``[modes.<name>]`` defaults), the chat delivery posts to, and the key stored on the
+material (``RepositoryMaterialStore``).
 
 See ``docs/adr/0001-modes-run-from-an-outside-scheduler.md`` for why scheduling lives
 outside this process.
@@ -97,6 +103,7 @@ def _run_report(
     result: MaterialDraft | ReportDraft,
     poster: Poster,
     *,
+    group_slug: str,
     dry_run: bool,
 ) -> int:
     """Post a report-mode run's message; store nothing and attach no Discuss button.
@@ -110,11 +117,13 @@ def _run_report(
             f"{type(result).__name__}"
         )
     if dry_run:
-        _say(f"dry-run: mode={mode_name} would post report: {result.text}")
+        _say(
+            f"dry-run: mode={mode_name} group={group_slug} would post report: {result.text}"
+        )
         return 0
     poster.post_report(result)
-    LOG.info("mode %s posted report", mode_name)
-    _say(f"mode={mode_name} posted report")
+    LOG.info("mode %s posted report for group %s", mode_name, group_slug)
+    _say(f"mode={mode_name} group={group_slug} posted report")
     return 0
 
 
@@ -122,6 +131,7 @@ def run(
     mode_name: str,
     config: Config,
     *,
+    group: str | None = None,
     dry_run: bool = False,
     store: MaterialStore | None = None,
     poster: Poster | None = None,
@@ -132,6 +142,7 @@ def run(
     Args:
         mode_name: Registered mode to run, e.g. ``"template"``.
         config: Loaded config; ``[modes.<name>]`` decides whether the run happens.
+        group: ``[groups.<slug>]`` key to run for; omit it when one group is configured.
         dry_run: Build and print the material, but store and send nothing.
         store: where the draft is persisted; defaults to the SQLite repository for a real
             run and to the in-process placeholder for a dry run.
@@ -148,25 +159,32 @@ def run(
 
     try:
         mode = get_mode(mode_name)
-        if not config.mode_config(mode_name).enabled:
-            LOG.info("mode %s disabled in config; exit 0", mode_name)
-            _say(f"mode={mode_name} disabled in config; nothing to do")
+        # The group decides the mode's knobs, its chat id, and the key stored on the row.
+        resolved = config.resolve_group(group)
+        run_config = config.for_group(resolved)
+        if not run_config.mode_config(mode_name).enabled:
+            LOG.info("mode %s disabled for group %s; exit 0", mode_name, resolved.slug)
+            _say(
+                f"mode={mode_name} group={resolved.slug} disabled in config; nothing to do"
+            )
             return 0
 
         # Before any mode reads or writes the shared SQLite file (AGENTS.md trap).
-        init_db(config.storage.db_path)
+        init_db(run_config.storage.db_path)
 
         # A real run posts and stores for real; --dry-run never resolves the bot token.
         if not dry_run and poster is None:
-            live_store, active_poster = build_live(config)
+            live_store, active_poster = build_live(run_config, resolved)
             if store is None:
                 active_store = live_store
 
-        ctx = ModeContext(config=config, clock=active_clock, repo_root=config.repo_root)
+        ctx = ModeContext(config=run_config, clock=active_clock, repo_root=config.repo_root)
         result = mode.build(ctx)
 
         if not getattr(mode, "produces_material", True):
-            return _run_report(mode_name, result, active_poster, dry_run=dry_run)
+            return _run_report(
+                mode_name, result, active_poster, group_slug=resolved.slug, dry_run=dry_run
+            )
 
         if not isinstance(result, MaterialDraft):
             raise TypeError(
@@ -180,18 +198,26 @@ def run(
                 total = len(material.parts)
                 for index, part in enumerate(material.parts, start=1):
                     _say(
-                        f"dry-run: mode={mode_name} would post part {index}/{total}: "
-                        f"{part.text}"
+                        f"dry-run: mode={mode_name} group={resolved.slug} "
+                        f"would post part {index}/{total}: {part.text}"
                     )
             else:
-                _say(f"dry-run: mode={mode_name} would post: {material.text}")
+                _say(
+                    f"dry-run: mode={mode_name} group={resolved.slug} "
+                    f"would post: {material.text}"
+                )
             return 0
 
         material_id = active_store.save(material)
         active_poster.post(material, material_id)
         active_store.mark_posted(material_id)
-        LOG.info("mode %s posted material_id=%s", mode_name, material_id)
-        _say(f"mode={mode_name} posted material_id={material_id}")
+        LOG.info(
+            "mode %s posted material_id=%s for group %s",
+            mode_name,
+            material_id,
+            resolved.slug,
+        )
+        _say(f"mode={mode_name} group={resolved.slug} posted material_id={material_id}")
         return 0
     except Exception as exc:  # noqa: BLE001 - this is the process boundary; exit 1 is the contract
         LOG.exception("mode %s failed", mode_name)
@@ -208,6 +234,11 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("mode", nargs="?", help='mode to run, e.g. "template"')
     parser.add_argument("--mode", dest="mode_flag", metavar="MODE", help="alias for the positional mode")
+    parser.add_argument(
+        "--group",
+        metavar="SLUG",
+        help="[groups.<slug>] to run for; omit it when config.toml has one group",
+    )
     parser.add_argument(
         "--config",
         default=str(DEFAULT_CONFIG),
@@ -257,13 +288,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
 
     LOG.info(
-        "run-mode start: mode=%s dry_run=%s config=%s log=%s",
+        "run-mode start: mode=%s group=%s dry_run=%s config=%s log=%s",
         mode_name,
+        args.group,
         args.dry_run,
         args.config,
         log_path,
     )
-    return run(mode_name, config, dry_run=args.dry_run)
+    return run(mode_name, config, group=args.group, dry_run=args.dry_run)
 
 
 if __name__ == "__main__":

@@ -17,7 +17,7 @@ from pathlib import Path
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
-from babciobot.config import Config, ConfigError, get_bot_token
+from babciobot.config import UNSET_CHAT_ID, Config, ConfigError, get_bot_token
 from babciobot.db.schema import utc_now_iso
 from babciobot.delivery.migration import handle_group_migration
 from babciobot.delivery.models import (
@@ -50,21 +50,33 @@ class Delivery:
         config: Config,
         sender: Sender,
         store: PostedMaterialStore,
+        group_chat_id: int,
         runtime_config: GroupChatIdStore | None = None,
         now_iso: Callable[[], str] = utc_now_iso,
         dry_run: bool = False,
     ) -> None:
-        """Bind the group id, the Discuss bot name, and the injected seams.
+        """Bind the group chat id, the Discuss bot name, and the injected seams.
 
         Args:
-            config: Loaded config; its ``[chats] group`` and ``bot_username`` are used.
+            config: Loaded config; its ``bot_username`` names the Discuss deep link.
             sender: The Telegram send seam; tests pass a fake.
             store: Where ``mark_posted`` records the Telegram message id.
+            group_chat_id: Chat id of the ``[groups.<slug>]`` this run serves (LAG-1201).
             runtime_config: Optional ``config``-table writer for a post-migration group id.
             now_iso: Clock seam returning an ISO8601 UTC timestamp.
             dry_run: Render and return the message but call neither sender nor store.
+
+        Raises:
+            ConfigError: if ``group_chat_id`` is still the unset sentinel, or the bot
+                username is empty.
         """
-        self._group_chat_id = config.chats.require("group")
+        if group_chat_id == UNSET_CHAT_ID:
+            raise ConfigError(
+                f"Group chat id is not configured yet (still {UNSET_CHAT_ID}). Fix: set "
+                f"chat_id under [groups.<slug>] in config.toml (or [chats] group), then "
+                f"rerun. Group ids are negative."
+            )
+        self._group_chat_id = group_chat_id
         self._bot_username = config.telegram.bot_username.strip()
         if not self._bot_username:
             raise ConfigError(
@@ -82,6 +94,7 @@ class Delivery:
         config: Config,
         store: PostedMaterialStore,
         *,
+        group_chat_id: int,
         runtime_config: GroupChatIdStore | None = None,
         dry_run: bool = False,
     ) -> Delivery:
@@ -90,6 +103,7 @@ class Delivery:
             config=config,
             sender=TelegramSender(get_bot_token(config)),
             store=store,
+            group_chat_id=group_chat_id,
             runtime_config=runtime_config,
             dry_run=dry_run,
         )

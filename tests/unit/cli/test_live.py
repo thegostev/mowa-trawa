@@ -17,10 +17,10 @@ def _store(tmp_path: Any) -> tuple[RepositoryMaterialStore, MaterialsRepository]
     db_path = tmp_path / "data" / "live.db"
     init_db(db_path)
     repository = MaterialsRepository(connect(db_path))
-    return RepositoryMaterialStore(repository), repository
+    return RepositoryMaterialStore(repository, group_slug="ania-piotr"), repository
 
 
-def test_save_writes_a_created_material(tmp_path: Any) -> None:
+def test_save_writes_a_created_material_with_its_group_key(tmp_path: Any) -> None:
     store, repository = _store(tmp_path)
 
     material_id = store.save(
@@ -30,6 +30,7 @@ def test_save_writes_a_created_material(tmp_path: Any) -> None:
     stored = repository.get(material_id)
     assert stored is not None
     assert stored.mode == "template"
+    assert stored.group_slug == "ania-piotr"
     assert stored.status is MaterialStatus.CREATED
     assert json.loads(stored.content_json) == {"text": "Cześć"}
     assert stored.answer_key_json is not None
@@ -161,4 +162,4 @@ def test_dry_run_never_resolves_the_bot_token(tmp_config: Any, capsys: Any) -> N
     exit_code = run("template", tmp_config, dry_run=True)
 
     assert exit_code == 0
-    assert "dry-run: mode=template would post:" in capsys.readouterr().out
+    assert "dry-run: mode=template group=main would post:" in capsys.readouterr().out

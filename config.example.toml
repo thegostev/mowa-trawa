@@ -66,6 +66,18 @@ coach_language = "uk"
 display_name = "Piotr"
 coach_language = "uk"  # default Ukrainian
 
+[groups.ania-piotr]
+# One Telegram group (LAG-1201). The slug is the stable key stored on every material;
+# `bin/run-mode <mode> --group ania-piotr` picks it. Only one group runs today; with two
+# or more, --group is required. The id is FAKE — replace it with the group's real,
+# negative id. Omit chat_id to inherit `[chats] group` above.
+chat_id = -1001234567890
+
+# Per-plugin settings for this group, over the [modes.<name>] defaults below. A key set
+# here wins for this group only; anything omitted falls back to the shared default.
+[groups.ania-piotr.modes.flashcards]
+# count = 4
+
 [coach]
 # Minutes of silence after which an open coaching talk is closed (ADR 0003). The close is
 # lazy: nothing happens at the mark; the next DM sees the talk is stale and closes it then,

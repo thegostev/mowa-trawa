@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import dataclasses
+import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from babciobot.cli import run_mode
-from babciobot.config import ModeConfig
+from babciobot.config import GroupConfig, ModeConfig, ModeOverride
 from babciobot.modes.base import MaterialDraft, Part
 
 MINIMAL_CONFIG = """
@@ -104,6 +105,40 @@ class SeriesMode:
         return None
 
 
+class SettingsMode:
+    """A mode that records the effective config its build saw."""
+
+    name = "settings"
+    produces_material = True
+
+    def __init__(self) -> None:
+        self.seen: list[ModeConfig] = []
+
+    def build(self, ctx: Any) -> MaterialDraft:
+        """Record the resolved [modes.settings] table and return a tiny material."""
+        self.seen.append(ctx.config.mode_config(self.name))
+        return MaterialDraft(mode=self.name, text="hello")
+
+    def on_reply(self, talk: Any, text: str) -> str | None:
+        """Never called in this test."""
+        return None
+
+
+def _group_settings_config(config: Any, override: ModeOverride) -> Any:
+    """Add one configured group and a [modes.settings] default to a test config."""
+    return dataclasses.replace(
+        config,
+        modes={"settings": ModeConfig(settings={"count": 3})},
+        groups={
+            "ania-piotr": GroupConfig(
+                slug="ania-piotr",
+                chat_id=-1001234567890,
+                modes={"settings": override},
+            )
+        },
+    )
+
+
 def _disabled(config: Any) -> Any:
     """Return a copy of the config with the template mode switched off."""
     return dataclasses.replace(config, modes={"template": ModeConfig(enabled=False)})
@@ -169,6 +204,117 @@ def test_dry_run_previews_each_part_of_a_series(
     assert "part 1/2: part one" in out
     assert "part 2/2: part two" in out
     assert store.saved == [] and poster.posts == []
+
+
+def test_group_flag_merges_that_groups_mode_settings(
+    tmp_config: Any, monkeypatch: Any
+) -> None:
+    """A run with --group builds with the group's settings over [modes.<name>]."""
+    config = _group_settings_config(tmp_config, ModeOverride(settings={"count": 5}))
+    mode = SettingsMode()
+    monkeypatch.setattr(run_mode, "get_mode", lambda name: mode)
+
+    code = run_mode.run(
+        "settings",
+        config,
+        group="ania-piotr",
+        store=FakeStore(),
+        poster=FakePoster(),
+        clock=FixedClock(),
+    )
+
+    assert code == 0
+    assert mode.seen == [ModeConfig(enabled=True, settings={"count": 5})]
+
+
+def test_group_flag_can_switch_a_mode_off_for_that_group(
+    tmp_config: Any, monkeypatch: Any, capsys: Any
+) -> None:
+    """The group's enabled=false wins without touching the shared default."""
+    config = _group_settings_config(tmp_config, ModeOverride(enabled=False))
+    mode = SettingsMode()
+    monkeypatch.setattr(run_mode, "get_mode", lambda name: mode)
+
+    code = run_mode.run(
+        "settings",
+        config,
+        group="ania-piotr",
+        store=FakeStore(),
+        poster=FakePoster(),
+        clock=FixedClock(),
+    )
+
+    assert code == 0
+    assert mode.seen == []
+    assert "disabled" in capsys.readouterr().out
+
+
+def test_unknown_group_exits_one_and_notifies(
+    tmp_config: Any, monkeypatch: Any
+) -> None:
+    """A typo in --group fails loudly instead of posting to the wrong chat."""
+    config = _group_settings_config(tmp_config, ModeOverride())
+    monkeypatch.setattr(run_mode, "get_mode", lambda name: SettingsMode())
+    poster = FakePoster()
+
+    code = run_mode.run(
+        "settings",
+        config,
+        group="nope",
+        store=FakeStore(),
+        poster=poster,
+        clock=FixedClock(),
+    )
+
+    assert code == 1
+    assert any("Unknown group" in message for message in poster.errors)
+
+
+def test_live_run_wires_delivery_for_the_resolved_group(
+    tmp_config: Any, monkeypatch: Any
+) -> None:
+    """The real run hands build_live the resolved group, which owns the chat id."""
+    config = _group_settings_config(tmp_config, ModeOverride())
+    monkeypatch.setattr(run_mode, "get_mode", lambda name: SettingsMode())
+    captured: dict[str, Any] = {}
+    store, poster = FakeStore(), FakePoster()
+
+    def fake_build_live(run_config: Any, group: Any) -> tuple[Any, Any]:
+        captured["group"] = group
+        captured["config"] = run_config
+        return store, poster
+
+    monkeypatch.setattr(run_mode, "build_live", fake_build_live)
+
+    code = run_mode.run("settings", config, clock=FixedClock())
+
+    assert code == 0
+    assert captured["group"].slug == "ania-piotr"
+    assert captured["group"].chat_id == -1001234567890
+    assert store.saved[0].mode == "settings" and poster.posts
+
+
+def test_main_accepts_group_flag(tmp_path: Path, capsys: Any) -> None:
+    """bin/run-mode <mode> --group <slug> reaches the runner from the command line."""
+    path = tmp_path / "c.toml"
+    path.write_text(
+        MINIMAL_CONFIG + "\n[groups.ania-piotr]\nchat_id = -1001234567890\n",
+        encoding="utf-8",
+    )
+    root = logging.getLogger()
+    before = list(root.handlers)
+    try:
+        code = run_mode.main(
+            ["--config", str(path), "template", "--group", "ania-piotr", "--dry-run"]
+        )
+    finally:
+        # main() installs its file handler on the root logger; leave the next test clean.
+        for handler in [h for h in root.handlers if h not in before]:
+            root.removeHandler(handler)
+            handler.close()
+
+    assert code == 0
+    assert "group=ania-piotr" in capsys.readouterr().out
 
 
 def test_build_failure_exits_one_and_notifies(tmp_config: Any, monkeypatch: Any, capsys: Any) -> None:
