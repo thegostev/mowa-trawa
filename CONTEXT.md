@@ -62,9 +62,10 @@ With no previous material talk, the DM goes straight to free chat.
 **Mode** / **Training plugin** - same thing: "training plugin" is the product word, "mode"
 is the code word. A learning activity with its own script, config section and folder under
 `babciobot/modes/`. Every mode gives `build` (make a material), `on_reply` (answer without
-the LLM) and `coach_brief` (how the coach shows its material and answer key). Planned:
-flashcards, picture (describe a generated scene), presentation (telc oral presentation
-practice), teach (explain one concept; not defined yet), heartbeat.
+the LLM) and `coach_brief` (how the coach shows its material and answer key). Shipped:
+flashcards, picture (describe a generated scene; text answers until the voice issue
+lands), heartbeat. Planned: presentation (telc oral presentation practice), teach
+(explain one concept; not defined yet).
 
 **Mode run** - one execution of a mode script, started by the outside scheduler. Produces
 one training material, posts it, exits. Exception: heartbeat makes no training material.
