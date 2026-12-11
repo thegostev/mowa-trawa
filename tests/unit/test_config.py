@@ -455,3 +455,25 @@ def test_real_config_example_leaves_exam_date_unset():
     """The example must not carry the real date; that lives only in local config.toml."""
     cfg = load_config(REPO_CONFIG, load_secrets=False)
     assert cfg.exam.date is None
+
+
+def test_talk_idle_minutes_defaults_to_sixty(tmp_path):
+    path = _write(tmp_path / "c.toml", MINIMAL_LLM)
+    assert load_config(path, load_secrets=False).coach.talk_idle_minutes == 60
+
+
+def test_talk_idle_minutes_is_read_from_the_coach_table(tmp_path):
+    path = _write(tmp_path / "c.toml", MINIMAL_LLM + "[coach]\ntalk_idle_minutes = 15\n")
+    assert load_config(path, load_secrets=False).coach.talk_idle_minutes == 15
+
+
+@pytest.mark.parametrize("bad", ["0", "-5", "sixty", "1.5"])
+def test_talk_idle_minutes_rejects_non_positive_or_non_integer(tmp_path, bad):
+    path = _write(tmp_path / "c.toml", MINIMAL_LLM + f"[coach]\ntalk_idle_minutes = {bad}\n")
+    with pytest.raises(ConfigError, match="talk_idle_minutes"):
+        load_config(path, load_secrets=False)
+
+
+def test_real_config_example_ships_the_idle_window():
+    cfg = load_config(REPO_CONFIG, load_secrets=False)
+    assert cfg.coach.talk_idle_minutes == 60

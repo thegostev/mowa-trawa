@@ -287,6 +287,31 @@ def test_find_talk_returns_none_when_the_learner_never_opened_it(repo, learner_i
     assert repo.find_talk(learner_id=learner_id, material_id=_material(repo).id) is None
 
 
+def test_open_talk_for_returns_the_latest_open_talk(repo, learner_id):
+    repo.open_talk(
+        learner_id=learner_id,
+        material_id=_material(repo).id,
+        now_iso="2026-12-10T09:00:00+00:00",
+    )
+    latest = repo.open_talk(
+        learner_id=learner_id,
+        material_id=_material(repo).id,
+        now_iso="2026-12-10T09:30:00+00:00",
+    )
+
+    found = repo.open_talk_for(learner_id)
+    assert found is not None and found.id == latest.id
+
+
+def test_open_talk_for_ignores_closed_talks(repo, learner_id):
+    talk = repo.open_talk(
+        learner_id=learner_id, material_id=_material(repo).id, now_iso=utc_now_iso()
+    )
+    repo.close_talk(talk.id, now_iso=utc_now_iso())
+
+    assert repo.open_talk_for(learner_id) is None
+
+
 def test_touch_talk_bumps_last_active(repo, learner_id):
     talk = repo.open_talk(learner_id=learner_id, material_id=_material(repo).id, now_iso="2026-12-10T09:00:00+00:00")
     assert repo.touch_talk(talk.id, now_iso="2026-12-10T09:45:00+00:00") is True
