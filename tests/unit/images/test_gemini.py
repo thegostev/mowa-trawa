@@ -66,8 +66,9 @@ def test_generate_passes_prompt_and_model_to_transport(tmp_config) -> None:
 
 
 def test_missing_key_raises_config_error(tmp_config, monkeypatch) -> None:
-    """No key and no injected client fails with the exact env var and where to get it."""
+    """No key anywhere and no injected client fails with the exact env var."""
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setattr("babciobot.config._keychain_secret", lambda service: None)
     with pytest.raises(ConfigError, match="GEMINI_API_KEY"):
         GeminiImageProvider(tmp_config, log=None)
 

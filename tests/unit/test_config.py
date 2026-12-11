@@ -14,6 +14,7 @@ from babciobot.config import (
     _load_dotenv,
     get_api_key,
     get_bot_token,
+    get_gemini_key,
     get_secret,
     load_config,
 )
@@ -120,6 +121,31 @@ def test_load_dotenv_sets_missing_var_and_respects_existing(tmp_path, monkeypatc
 def test_get_api_key_from_env(tmp_config, monkeypatch):
     monkeypatch.setenv("OLLAMA_API_KEY", "sk-from-env")
     assert get_api_key(tmp_config) == "sk-from-env"
+
+
+def test_gemini_key_from_env(tmp_config, monkeypatch):
+    """An exported key wins over the Keychain, so a shell run can override it."""
+    monkeypatch.setenv("GEMINI_API_KEY", "from-env")
+    assert get_gemini_key(tmp_config, keychain=lambda service: "from-keychain") == "from-env"
+
+
+def test_gemini_key_from_keychain(tmp_config, monkeypatch):
+    """Scheduled runs have no exported key; the Keychain item is the normal path."""
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    seen = []
+
+    def keychain(service: str) -> str:
+        seen.append(service)
+        return "from-keychain"
+
+    assert get_gemini_key(tmp_config, keychain=keychain) == "from-keychain"
+    assert seen == ["gemini-api-key"]
+
+
+def test_gemini_key_missing_everywhere_raises(tmp_config, monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    with pytest.raises(ConfigError, match="Keychain"):
+        get_gemini_key(tmp_config, keychain=lambda service: None)
 
 
 def test_get_api_key_missing_raises(tmp_config, monkeypatch):

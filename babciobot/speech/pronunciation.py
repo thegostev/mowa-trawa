@@ -12,20 +12,16 @@ The key is resolved from the environment/.env first, then from the macOS Keychai
 from __future__ import annotations
 
 import logging
-import os
-import subprocess
 import time
 from pathlib import Path
 from typing import Any
 
-from babciobot.config import Config, ConfigError, get_secret
+from babciobot.config import Config, ConfigError, get_gemini_key
 from babciobot.speech.call_log import SqliteSpeechCallLog
 
 LOG = logging.getLogger(__name__)
 
 JOB = "pronunciation"
-KEY_ENV_VAR = "GEMINI_API_KEY"
-KEYCHAIN_SERVICE = "gemini-api-key"
 AUDIO_MIME = "audio/wav"
 PROMPT_FILE = "pronunciation_hint.md"
 
@@ -65,9 +61,10 @@ def pronunciation_hint(
     call_log = log if log is not None else SqliteSpeechCallLog(config.storage.db_path)
     try:
         if client is None:
-            api_key = _resolve_key(config)
-            if api_key is None:
-                LOG.warning("pronunciation hint skipped: no GEMINI_API_KEY")
+            try:
+                api_key = get_gemini_key(config)
+            except ConfigError as exc:
+                LOG.warning("pronunciation hint skipped: %s", exc)
                 return None
             client = _build_client(api_key, config.speech.hint_timeout_seconds)
         prompt = _read_prompt(config.repo_root).replace(
@@ -112,33 +109,6 @@ def _extract_text(response: Any) -> str:
             if text:
                 return str(text).strip()
     raise HintError("Gemini returned no hint text")
-
-
-def _resolve_key(config: Config) -> str | None:
-    """Resolve the Gemini key from env/.env, then the macOS Keychain."""
-    try:
-        return get_secret(config, KEY_ENV_VAR)
-    except ConfigError:
-        pass
-    try:
-        result = subprocess.run(
-            [
-                "security",
-                "find-generic-password",
-                "-s",
-                KEYCHAIN_SERVICE,
-                "-a",
-                os.environ.get("USER", ""),
-                "-w",
-            ],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-    except (OSError, subprocess.CalledProcessError):
-        return None
-    key = result.stdout.strip()
-    return key or None
 
 
 def _build_client(api_key: str, timeout_seconds: float) -> Any:
