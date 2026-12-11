@@ -24,8 +24,9 @@ models use no local RAM, and the podscribe smoke already proved the handoff at 1
   (`babciobot/speech/superwhisper.py`).
 - **Speech numbers** (words/min, pauses > 1 s, filler count) are computed in code from the
   word timestamps. Facts, not model opinion.
-- **Pronunciation hint: Gemini audio input**, logged in `llm_calls`, shown only as a hint.
-  If it fails, the feedback goes out without it. (Not built yet; the next increment.)
+- **Pronunciation hint: Gemini audio input**, logged in `llm_calls`, shown only as a hint
+  in its own message labelled as the pronunciation coach. If it fails, the feedback goes
+  out without it.
 - All three go into `coach.reply()` as input. The coach still owns the answer (ADR 0002).
 - One shared lock for every Superwhisper consumer: `~/.superwhisper.lock` (bot, meetings
   daemon, podscribe). The bot restores the meetings mode after each note.
