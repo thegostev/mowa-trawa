@@ -19,8 +19,9 @@ Two things the rest of the codebase depends on and that are easy to get wrong:
 from __future__ import annotations
 
 import os
+import subprocess
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date as dt_date
 from pathlib import Path
@@ -393,6 +394,65 @@ def get_secret(config: Config, env_var: str, *, hint: str = "") -> str:
             message = f"{message} {hint}"
         raise ConfigError(message)
     return value
+
+
+#: The macOS Keychain item holding the Gemini key (shared by images and speech).
+KEYCHAIN_GEMINI_SERVICE = "gemini-api-key"
+
+
+def _keychain_secret(service: str) -> str | None:
+    """Read a generic password from the macOS Keychain; None when it is absent."""
+    try:
+        result = subprocess.run(
+            [
+                "security",
+                "find-generic-password",
+                "-s",
+                service,
+                "-a",
+                os.environ.get("USER", ""),
+                "-w",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    value = result.stdout.strip()
+    return value or None
+
+
+def get_gemini_key(
+    config: Config,
+    *,
+    keychain: Callable[[str], str | None] | None = None,
+) -> str:
+    """Resolve ``GEMINI_API_KEY`` from env/.env, then the macOS Keychain.
+
+    Scheduled mode runs have no exported key, so the Keychain item is the normal path.
+    Both the image provider and the pronunciation hint use this one resolver.
+
+    Args:
+        config: Loaded config; ``secrets.env_path`` is the .env fallback.
+        keychain: Override the Keychain reader (tests pass a fake).
+
+    Raises:
+        ConfigError: if the key is in none of the three places.
+    """
+    try:
+        return get_secret(config, "GEMINI_API_KEY")
+    except ConfigError:
+        pass
+    resolver = keychain if keychain is not None else _keychain_secret
+    value = resolver(KEYCHAIN_GEMINI_SERVICE)
+    if value:
+        return value
+    raise ConfigError(
+        "GEMINI_API_KEY not set. Export it, add it to "
+        f"{config.secrets.env_path}, or store it in the macOS Keychain item "
+        f"{KEYCHAIN_GEMINI_SERVICE!r} (see .env.example)."
+    )
 
 
 def get_api_key(config: Config, *, env_var: str = "OLLAMA_API_KEY") -> str:

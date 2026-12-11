@@ -15,7 +15,7 @@ from typing import Any
 
 from google.genai import types
 
-from babciobot.config import Config, get_secret
+from babciobot.config import Config, get_gemini_key
 from babciobot.images.call_log import SqliteImageCallLog
 from babciobot.images.provider import (
     ImageCallLog,
@@ -27,11 +27,6 @@ JOB = "image"
 DEFAULT_MIME = "image/png"
 # Image-only output: one picture per call, no caption text to discard.
 RESPONSE_MODALITIES = ["IMAGE"]
-KEY_ENV_VAR = "GEMINI_API_KEY"
-KEY_HINT = (
-    "The Gemini key lives in the macOS Keychain. Load it at run time with: export "
-    "GEMINI_API_KEY=$(security find-generic-password -s gemini-api-key -a \"$USER\" -w)"
-)
 
 
 class GeminiImageProvider:
@@ -58,7 +53,7 @@ class GeminiImageProvider:
         self.timeout_seconds = config.images.timeout_seconds
         if client is None:
             if api_key is None:
-                api_key = get_secret(config, KEY_ENV_VAR, hint=KEY_HINT)
+                api_key = get_gemini_key(config)
             client = _build_client(api_key, self.timeout_seconds)
         self._client = client
         self._log = log if log is not None else SqliteImageCallLog(config.storage.db_path)
