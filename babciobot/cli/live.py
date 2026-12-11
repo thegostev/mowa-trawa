@@ -99,7 +99,7 @@ class DeliveryPoster:
         self._delivery.post_text(material_id, material.text)
 
     def post_report(self, report: ReportDraft) -> None:
-        """Post a mode report as plain text, with no Discuss button."""
+        """Post a mode report as plain text, with no Work button."""
         self._delivery.post_plain_text(report.text)
 
     def post_error(self, message: str) -> None:

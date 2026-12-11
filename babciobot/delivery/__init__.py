@@ -1,4 +1,4 @@
-"""Delivery: send one training material to the shared group, with a Discuss button.
+"""Delivery: send one training material to the shared group, with a Work button.
 
 The public entry point is :class:`Delivery`: three calls (text, photo, spoiler), one
 inline button, one stored Telegram message id. The material repository and the runtime

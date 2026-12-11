@@ -402,7 +402,7 @@ def test_material_status_is_constrained(tmp_path):
 
 
 def test_one_open_talk_per_learner_and_material(tmp_path):
-    """The Discuss button can be tapped twice; only one open talk may exist."""
+    """The Work button can be tapped twice; only one open talk may exist."""
     db = tmp_path / "bot.db"
     init_db(db)
     now = utc_now_iso()

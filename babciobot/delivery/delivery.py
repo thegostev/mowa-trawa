@@ -1,4 +1,4 @@
-"""Deliver one training material to the shared group, with a Discuss button.
+"""Deliver one training material to the shared group, with the Work button (Заряджай).
 
 Every kind — plain text, a photo with caption, text with hidden ``<tg-spoiler>`` parts —
 goes through :meth:`Delivery._deliver`, so all three carry the same inline button and all
@@ -37,7 +37,7 @@ from babciobot.delivery.telegram import TelegramSender
 LOG = logging.getLogger(__name__)
 
 PARSE_MODE = "HTML"
-DISCUSS_TEXT = "💬 Discuss"
+WORK_BUTTON_TEXT = "Заряджай"
 _START_PREFIX = "m"
 
 
@@ -55,10 +55,10 @@ class Delivery:
         now_iso: Callable[[], str] = utc_now_iso,
         dry_run: bool = False,
     ) -> None:
-        """Bind the group chat id, the Discuss bot name, and the injected seams.
+        """Bind the group chat id, the Work button bot name, and the injected seams.
 
         Args:
-            config: Loaded config; its ``bot_username`` names the Discuss deep link.
+            config: Loaded config; its ``bot_username`` names the Work button deep link.
             sender: The Telegram send seam; tests pass a fake.
             store: Where ``mark_posted`` records the Telegram message id.
             group_chat_id: Chat id of the ``[groups.<slug>]`` this run serves (LAG-1201).
@@ -80,7 +80,7 @@ class Delivery:
         self._bot_username = config.telegram.bot_username.strip()
         if not self._bot_username:
             raise ConfigError(
-                "telegram.bot_username is empty; the Discuss button needs the bot's @name."
+                "telegram.bot_username is empty; the Work button needs the bot's @name."
             )
         self._sender = sender
         self._store = store
@@ -174,7 +174,7 @@ class Delivery:
             return result
 
         markup = InlineKeyboardMarkup(
-            [[InlineKeyboardButton(DISCUSS_TEXT, url=result.button_url)]]
+            [[InlineKeyboardButton(WORK_BUTTON_TEXT, url=result.button_url)]]
         )
         sent_ids: list[int] = []
         for position, text in enumerate(rendered, start=1):
@@ -222,7 +222,7 @@ class Delivery:
         return replace(result, message_ids=message_ids)
 
     def post_plain_text(self, text: str) -> PlainResult:
-        """Post a mode report to the group: escaped text, no Discuss button, no store write."""
+        """Post a mode report to the group: escaped text, no Work button, no store write."""
         escaped = html.escape(text, quote=False)
         result = PlainResult(
             chat_id=self._group_chat_id,
@@ -289,7 +289,7 @@ class Delivery:
     def _send(self, result: DeliveryResult) -> int:
         """Send one prepared material message and return its Telegram message id."""
         markup = InlineKeyboardMarkup(
-            [[InlineKeyboardButton(DISCUSS_TEXT, url=result.button_url)]]
+            [[InlineKeyboardButton(WORK_BUTTON_TEXT, url=result.button_url)]]
         )
         try:
             if result.photo is not None:

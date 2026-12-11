@@ -3,7 +3,7 @@
 Run once a week by the outside scheduler (ADR 0001), it reads the shared database and
 posts a short status line to the group so a silent bot is noticed in days, not weeks.
 ``produces_material = False`` tells the runner to post the report without storing a row
-or attaching a Discuss button. The snapshot reader is injectable because tests must not
+or attaching a Work button. The snapshot reader is injectable because tests must not
 need a database.
 """
 

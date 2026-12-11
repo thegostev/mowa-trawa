@@ -134,7 +134,7 @@ class SeriesResult:
 
 @dataclass(frozen=True)
 class PlainResult:
-    """A mode report posted without a Discuss button (heartbeat and failure notices)."""
+    """A mode report posted without a Work button (heartbeat and failure notices)."""
 
     chat_id: int
     message_id: int | None
