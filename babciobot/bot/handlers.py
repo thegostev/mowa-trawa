@@ -22,9 +22,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import shutil
+import tempfile
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 from telegram import Update
@@ -39,6 +42,9 @@ from babciobot.coach.messages import (
     talk_opened,
     thank_you,
     unknown_material,
+    voice_busy,
+    voice_too_long,
+    voice_unclear,
 )
 from babciobot.coach.persona import DEFAULT_COACH_LANGUAGE
 from babciobot.config import Config, LearnerConfig
@@ -46,6 +52,16 @@ from babciobot.db.error_reports import record_error_report
 from babciobot.db.schema import connect
 from babciobot.delivery.markdown import PARSE_MODE, markdown_to_html
 from babciobot.materials.opening import OpenedTalk, open_material_talk
+from babciobot.speech import (
+    AudioTooLong,
+    SpeechNumbers,
+    check_length,
+    duration_seconds,
+    make_transcriber,
+    speech_numbers,
+    to_wav,
+)
+from babciobot.speech.transcriber import TranscriberBusy
 
 log = logging.getLogger(__name__)
 
@@ -377,6 +393,97 @@ async def _send_coach_reply(message: Any, text: str, *, chat_id: int) -> None:
         await message.reply_text(text)
 
 
+def transcribe_voice(config: Config, ogg: Path, wav: Path) -> tuple[str, SpeechNumbers]:
+    """Convert and transcribe one downloaded voice note. Blocking; run in a thread.
+
+    Raises:
+        AudioTooLong: if the note exceeds ``[speech] max_seconds``.
+        TranscriberBusy: if Superwhisper is in use.
+        TranscriptionError: if the note cannot be transcribed.
+    """
+    to_wav(ogg, wav)
+    check_length(duration_seconds(wav), config.speech.max_seconds)
+    transcript = make_transcriber(config).transcribe(wav)
+    return transcript.text.strip(), speech_numbers(transcript)
+
+
+async def voice_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Answer a DM voice note: transcribe it, then run the coaching loop with the text.
+
+    The transcript becomes the learner's turn, and the factual speech numbers travel to
+    the coach with the material brief. A note over the limit, a busy Superwhisper and an
+    unreadable note each get one short coach-language line, never silence.
+    """
+    config = _config_of(context)
+    gated = _gate(update, config)
+    if gated is None:
+        return
+    chat_id, chat_type = gated
+    message = update.effective_message
+    voice = getattr(message, "voice", None) if message is not None else None
+    if message is None or voice is None:
+        return
+    if chat_type != ChatType.PRIVATE:
+        await message.reply_text(_GROUP_NUDGE)
+        return
+    learner = config.learner_for_chat(chat_id)
+    if learner is None:
+        log.warning("voice from unregistered DM chat_id=%s; ignored", chat_id)
+        return
+    language = learner.coach_language
+    if voice.duration > config.speech.max_seconds:
+        await message.reply_text(voice_too_long(config.speech.max_seconds, language))
+        return
+
+    temp_dir = Path(tempfile.mkdtemp(prefix="babciobot-voice-"))
+    ogg, wav = temp_dir / "voice.oga", temp_dir / "voice.wav"
+    try:
+        telegram_file = await context.bot.get_file(voice.file_id)
+        await telegram_file.download_to_drive(ogg)
+        log.info(
+            "voice downloaded chat_id=%s learner=%s duration=%ss",
+            chat_id,
+            learner.key,
+            voice.duration,
+        )
+        transcript, numbers = await asyncio.to_thread(
+            transcribe_voice, config, ogg, wav
+        )
+    except AudioTooLong:
+        await message.reply_text(voice_too_long(config.speech.max_seconds, language))
+        return
+    except TranscriberBusy:
+        log.info("voice busy chat_id=%s learner=%s", chat_id, learner.key)
+        await message.reply_text(voice_busy(language))
+        return
+    except Exception as exc:  # noqa: BLE001 - the learner always gets one short line
+        log.warning(
+            "voice transcription failed chat_id=%s learner=%s: %s: %s",
+            chat_id,
+            learner.key,
+            type(exc).__name__,
+            exc,
+        )
+        await message.reply_text(voice_unclear(language))
+        return
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+    if not transcript:
+        await message.reply_text(voice_unclear(language))
+        return
+    log.info(
+        "voice transcribed chat_id=%s learner=%s chars=%d",
+        chat_id,
+        learner.key,
+        len(transcript),
+    )
+    reply = await asyncio.to_thread(
+        handle_dm, config, learner, chat_id, transcript, voice=numbers
+    )
+    await _send_coach_reply(message, reply, chat_id=chat_id)
+
+
 def record_report(config: Config, learner_slug: str, reason: str) -> int:
     """Store one flagged set row on its own short-lived connection and return its id.
 
@@ -454,5 +561,7 @@ __all__ = [
     "start_command",
     "status_command",
     "strip_bot_mention",
+    "transcribe_voice",
+    "voice_message",
     "zglos_command",
 ]

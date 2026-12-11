@@ -25,6 +25,7 @@ from babciobot.llm import LLMClient, LlmClientError
 from babciobot.materials import MaterialsRepository
 from babciobot.modes import get_mode  # importing the package registers the shipped modes
 from babciobot.modes.base import Mode, UnknownModeError
+from babciobot.speech.models import SpeechNumbers
 
 log = logging.getLogger(__name__)
 
@@ -66,6 +67,15 @@ def _store_turn(
     )
 
 
+def _voice_brief(voice: SpeechNumbers) -> str:
+    """Return the system line that gives the coach the voice facts and no score."""
+    return (
+        "The learner sent a voice answer. Speech numbers (facts, not a score): "
+        f"{voice.coach_note()}. Give feedback on content, pace and fluency; "
+        "do not score pronunciation."
+    )
+
+
 def handle_dm(
     config: Config,
     learner: LearnerConfig,
@@ -73,6 +83,7 @@ def handle_dm(
     text: str,
     *,
     llm: LLMClient | None = None,
+    voice: SpeechNumbers | None = None,
 ) -> str:
     """Answer one DM in the learner's open coaching talk and return the reply.
 
@@ -84,8 +95,9 @@ def handle_dm(
         config: Loaded config.
         learner: The DM's learner, resolved from the chat id.
         chat_id: The private chat id.
-        text: The learner's message.
+        text: The learner's message (the transcript, for a voice answer).
         llm: Inject an LLM client (tests); otherwise one is built and closed here.
+        voice: Speech numbers when the message arrived as a voice note; None for text.
     """
     now = datetime.now(tz=UTC)
     now_iso = now.isoformat()
@@ -146,6 +158,9 @@ def handle_dm(
 
         turns = recent_turns(conn, talk.id, limit=MAX_TURNS)
         brief: str | None = mode.coach_brief(material) if mode is not None else None
+        if voice is not None:
+            note = _voice_brief(voice)
+            brief = f"{brief}\n\n{note}" if brief else note
         _store_turn(
             conn,
             talk_id=talk.id,

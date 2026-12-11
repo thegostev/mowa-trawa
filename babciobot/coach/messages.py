@@ -45,6 +45,27 @@ _NO_OPEN_TALK: dict[str, str] = {
     "ru": "Нет открытого разговора. Открой материал кнопкой «Заряджай» в группе.",
 }
 
+_VOICE_TOO_LONG: dict[str, str] = {
+    "uk": "Голосове задовге — максимум {max_seconds} с. Надішли його частинами.",
+    "pl": "Wiadomość głosowa jest za długa — maksymalnie {max_seconds} s. Wyślij ją w częściach.",
+    "en": "The voice note is too long — {max_seconds} s max. Send it in parts.",
+    "ru": "Голосовое слишком длинное — максимум {max_seconds} с. Отправь его частями.",
+}
+
+_VOICE_BUSY: dict[str, str] = {
+    "uk": "Ще обробляю попереднє голосове — спробуй за хвилину.",
+    "pl": "Jeszcze przetwarzam poprzednią wiadomość głosową — spróbuj za minutę.",
+    "en": "I'm still processing the previous voice note — try again in a minute.",
+    "ru": "Ещё обрабатываю предыдущее голосовое — попробуй через минуту.",
+}
+
+_VOICE_UNCLEAR: dict[str, str] = {
+    "uk": "Не вдалося розібрати це голосове — спробуй ще раз.",
+    "pl": "Nie udało się rozpoznać tej wiadomości głosowej — spróbuj jeszcze raz.",
+    "en": "I couldn't make out that voice note — try again.",
+    "ru": "Не удалось разобрать это голосовое — попробуй ещё раз.",
+}
+
 _COACH_FAILED: dict[str, str] = {
     "uk": "Зараз не можу відповісти — спробуй ще раз за хвилину.",
     "pl": "Teraz nie mogę odpowiedzieć — spróbuj jeszcze raz za chwilę.",
@@ -123,3 +144,20 @@ def no_open_talk(coach_language: str = DEFAULT_COACH_LANGUAGE) -> str:
 def coach_failed(coach_language: str = DEFAULT_COACH_LANGUAGE) -> str:
     """Return the apologetic line when the model call failed, so the DM is not silent."""
     return _line(_COACH_FAILED, coach_language)
+
+
+def voice_too_long(
+    max_seconds: int, coach_language: str = DEFAULT_COACH_LANGUAGE
+) -> str:
+    """Return the line asking for a voice answer to be sent in parts."""
+    return _line(_VOICE_TOO_LONG, coach_language).format(max_seconds=max_seconds)
+
+
+def voice_busy(coach_language: str = DEFAULT_COACH_LANGUAGE) -> str:
+    """Return the line for a voice note that arrived while another is being processed."""
+    return _line(_VOICE_BUSY, coach_language)
+
+
+def voice_unclear(coach_language: str = DEFAULT_COACH_LANGUAGE) -> str:
+    """Return the line for a voice note that could not be transcribed."""
+    return _line(_VOICE_UNCLEAR, coach_language)

@@ -10,6 +10,7 @@ from __future__ import annotations
 import sqlite3
 import threading
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -19,11 +20,12 @@ from babciobot.bot import coaching, handlers
 from babciobot.bot.app import build_application, init_database, log_startup_state
 from babciobot.bot.logging_setup import configure_logging
 from babciobot.bot.status import check_database, collect_status
-from babciobot.coach.messages import coach_failed, no_open_talk
+from babciobot.coach.messages import coach_failed, no_open_talk, voice_busy, voice_too_long
 from babciobot.db import SCHEMA_VERSION, connect, schema_version
 from babciobot.db.learners import ensure_learner
 from babciobot.llm import LlmClientError
 from babciobot.materials import MaterialsRepository
+from babciobot.speech import SpeechNumbers, TranscriberBusy
 from tests.unit.conftest import make_config
 
 PRIVATE = "private"
@@ -60,15 +62,22 @@ def make_update(text: str, *, chat_id: int, chat_type: str, reply_to_bot: bool =
 
 
 def make_context(
-    config: Any, started_at: datetime | None = None, *, args: tuple[str, ...] = ()
+    config: Any,
+    started_at: datetime | None = None,
+    *,
+    args: tuple[str, ...] = (),
+    bot: Any = None,
 ) -> Any:
-    """Build a fake CallbackContext exposing only ``application.bot_data`` and ``args``."""
+    """Build a fake CallbackContext exposing only what the handlers touch."""
     bot_data = {
         handlers.CONFIG_KEY: config,
         handlers.STARTED_AT_KEY: started_at or datetime.now(tz=UTC),
     }
     return SimpleNamespace(
-        application=SimpleNamespace(bot_data=bot_data), error=None, args=list(args)
+        application=SimpleNamespace(bot_data=bot_data),
+        error=None,
+        args=list(args),
+        bot=bot,
     )
 
 
@@ -217,6 +226,113 @@ async def test_coach_message_replies_in_group_when_mentioned(configured_config):
     update = make_update("@babciobot hej", chat_id=-1001234567890, chat_type=SUPERGROUP)
     await handlers.coach_message(update, make_context(configured_config))
     assert update.effective_message.replies and "Echo: hej" in update.effective_message.replies[0]
+
+
+class FakeVoiceFile:
+    """A downloaded Telegram file that writes a dummy OGG."""
+
+    async def download_to_drive(self, path: Any) -> None:
+        """Write bytes where the handler expects the note."""
+        Path(path).write_bytes(b"fake-ogg")
+
+
+class FakeBot:
+    """The one Telegram method the voice handler needs."""
+
+    async def get_file(self, file_id: str) -> FakeVoiceFile:
+        """Return a fake downloadable file."""
+        return FakeVoiceFile()
+
+
+def make_voice_update(*, chat_id: int, chat_type: str, duration: int = 10) -> Any:
+    """Build a minimal fake Update carrying one Telegram voice note."""
+    message = FakeMessage("")
+    message.voice = SimpleNamespace(file_id="voice-1", duration=duration)
+    return SimpleNamespace(
+        effective_chat=SimpleNamespace(id=chat_id, type=chat_type, title="grupa"),
+        effective_message=message,
+        effective_user=SimpleNamespace(id=42, is_bot=False, username="ania"),
+    )
+
+
+@pytest.mark.asyncio
+async def test_voice_note_is_transcribed_and_answered(configured_config, monkeypatch):
+    """The transcript is the learner's turn; the speech numbers travel to the coach."""
+    numbers = SpeechNumbers(90.0, 1, 2, 20.0)
+    seen: dict[str, Any] = {}
+    monkeypatch.setattr(
+        handlers,
+        "transcribe_voice",
+        lambda config, ogg, wav: ("Opisuję obrazek.", numbers),
+    )
+
+    def fake_handle_dm(config, learner, chat_id, text, *, voice=None):
+        seen.update(text=text, voice=voice)
+        return "Poprawka: Opisuję zdjęcie."
+
+    monkeypatch.setattr(handlers, "handle_dm", fake_handle_dm)
+    update = make_voice_update(chat_id=111111, chat_type=PRIVATE)
+
+    await handlers.voice_message(
+        update, make_context(configured_config, bot=FakeBot())
+    )
+
+    assert update.effective_message.replies == ["Poprawka: Opisuję zdjęcie."]
+    assert seen == {"text": "Opisuję obrazek.", "voice": numbers}
+
+
+@pytest.mark.asyncio
+async def test_voice_in_group_points_to_the_dm(configured_config):
+    """Drills stay in the DM; a group voice note gets the one nudge line."""
+    update = make_voice_update(
+        chat_id=-1001234567890, chat_type=SUPERGROUP
+    )
+
+    await handlers.voice_message(
+        update, make_context(configured_config, bot=FakeBot())
+    )
+
+    assert update.effective_message.replies == [handlers._GROUP_NUDGE]
+
+
+@pytest.mark.asyncio
+async def test_voice_over_the_limit_is_refused_before_download(configured_config):
+    """A note over 3 minutes gets the 'send it in parts' line, no download."""
+    update = make_voice_update(
+        chat_id=111111, chat_type=PRIVATE, duration=181
+    )
+
+    await handlers.voice_message(
+        update, make_context(configured_config, bot=FakeBot())
+    )
+
+    assert update.effective_message.replies == [voice_too_long(180, "uk")]
+
+
+@pytest.mark.asyncio
+async def test_a_busy_transcriber_gets_one_line(configured_config, monkeypatch):
+    """Superwhisper in use is a retry, not an error the learner has to decode."""
+    def busy(config, ogg, wav):
+        raise TranscriberBusy("lock held")
+
+    monkeypatch.setattr(handlers, "transcribe_voice", busy)
+    update = make_voice_update(chat_id=111111, chat_type=PRIVATE)
+
+    await handlers.voice_message(
+        update, make_context(configured_config, bot=FakeBot())
+    )
+
+    assert update.effective_message.replies == [voice_busy("uk")]
+
+
+@pytest.mark.asyncio
+async def test_voice_from_an_unregistered_dm_is_ignored(tmp_config):
+    """Bootstrap mode has no learner; a voice note is not echoed back."""
+    update = make_voice_update(chat_id=555, chat_type=PRIVATE)
+
+    await handlers.voice_message(update, make_context(tmp_config, bot=FakeBot()))
+
+    assert update.effective_message.replies == []
 
 
 @pytest.mark.asyncio
@@ -455,7 +571,8 @@ def test_build_application_registers_handlers(configured_config):
     app = build_application(configured_config, "123456:fake-token-for-tests")
     registered = [type(h).__name__ for group in app.handlers.values() for h in group]
     assert registered.count("CommandHandler") == 3
-    assert registered.count("MessageHandler") == 1
+    # Text goes to the coaching loop; voice goes to the transcription handler (LAG-1171).
+    assert registered.count("MessageHandler") == 2
     assert app.bot_data[handlers.CONFIG_KEY] is configured_config
     assert app.error_handlers
 
