@@ -126,6 +126,18 @@ def test_build_returns_three_pairs_with_hidden_polish(tmp_config: Any) -> None:
     assert llm.check_calls[0]["model"] == "checker-model"
 
 
+def test_both_models_get_the_prompt_as_a_user_message(tmp_config: Any) -> None:
+    """Ollama Cloud returns nothing for a system-only request (LAG-1174 live test)."""
+    llm = FakeLlm()
+    llm.write_responses = [SentenceSet(sentences=[pair(index) for index in range(3)])]
+    llm.check_responses = [ok_reviews(3)]
+
+    make_mode(llm).build(make_ctx(flashcards_config(tmp_config)))
+
+    for call in (llm.write_calls[0], llm.check_calls[0]):
+        assert [message["role"] for message in call["messages"]] == ["user"]
+
+
 def test_used_sentences_are_never_repeated(tmp_config: Any) -> None:
     """A sentence from an earlier material is dropped and the writer is asked again."""
     llm = FakeLlm()
