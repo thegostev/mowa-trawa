@@ -23,13 +23,17 @@ import argparse
 import logging
 import sys
 from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from typing import cast
 
 from babciobot.cli.live import build_live
 from babciobot.config import Config, ConfigError, load_config
-from babciobot.db.schema import init_db
+from babciobot.db.schema import connect, init_db
 from babciobot.logmask import MaskingFormatter
+from babciobot.materials import MaterialsRepository
+from babciobot.materials.models import Material
 from babciobot.modes import get_mode
 from babciobot.modes.base import (
     Clock,
@@ -98,6 +102,57 @@ def _failure_line(mode_name: str, exc: BaseException) -> str:
     if len(detail) > MAX_NOTICE_CHARS:
         detail = detail[: MAX_NOTICE_CHARS - 1].rstrip() + "…"
     return f"mode {mode_name} failed: {type(exc).__name__}: {detail}"
+
+
+def _dedupe_minutes(config: Config, mode_name: str) -> int:
+    """Return ``[modes.<name>] min_minutes_between_runs``, default 0 (off).
+
+    Raises:
+        ConfigError: if the value is not a non-negative whole number.
+    """
+    raw = config.mode_config(mode_name).settings.get("min_minutes_between_runs", 0)
+    try:
+        minutes = int(cast("int | str", raw))
+    except (TypeError, ValueError) as exc:
+        raise ConfigError(
+            f"Bad [modes.{mode_name}] min_minutes_between_runs: {raw!r} is not a number."
+        ) from exc
+    if minutes < 0:
+        raise ConfigError(
+            f"[modes.{mode_name}] min_minutes_between_runs must not be negative."
+        )
+    return minutes
+
+
+def _recently_posted(
+    config: Config,
+    mode_name: str,
+    group_slug: str,
+    *,
+    now: datetime,
+    minutes: int,
+) -> Material | None:
+    """Return the last material when it was posted inside the dedupe window.
+
+    Two triggers (a manual test and an automation) can run minutes apart; the second
+    must not buy another picture or post a duplicate.
+    """
+    if minutes <= 0:
+        return None
+    conn = connect(config.storage.db_path)
+    try:
+        last = MaterialsRepository(conn).latest_posted_for(mode_name, group_slug)
+    finally:
+        conn.close()
+    if last is None or not last.posted_at:
+        return None
+    try:
+        posted = datetime.fromisoformat(last.posted_at)
+    except ValueError:
+        return None
+    if posted.tzinfo is None:
+        posted = posted.replace(tzinfo=UTC)
+    return last if now - posted < timedelta(minutes=minutes) else None
 
 
 def _notify_failure(poster: Poster, mode_name: str, exc: BaseException) -> None:
@@ -182,6 +237,33 @@ def run(
 
         # Before any mode reads or writes the shared SQLite file (AGENTS.md trap).
         init_db(run_config.storage.db_path)
+
+        # Two triggers close together must not post the material twice (or buy two
+        # pictures). Dry runs store nothing, so they are never skipped.
+        if not dry_run and getattr(mode, "produces_material", True):
+            minutes = _dedupe_minutes(run_config, mode_name)
+            last = _recently_posted(
+                run_config,
+                mode_name,
+                resolved.slug,
+                now=active_clock.now(),
+                minutes=minutes,
+            )
+            if last is not None:
+                LOG.info(
+                    "mode %s skipped: material_id=%s posted %s "
+                    "(min_minutes_between_runs=%s)",
+                    mode_name,
+                    last.id,
+                    last.posted_at,
+                    minutes,
+                )
+                _say(
+                    f"mode={mode_name} group={resolved.slug} skipped: "
+                    f"material_id={last.id} posted {last.posted_at} "
+                    f"(min_minutes_between_runs={minutes})"
+                )
+                return 0
 
         # A real run posts and stores for real; --dry-run never resolves the bot token.
         if not dry_run and poster is None:

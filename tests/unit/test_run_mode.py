@@ -5,12 +5,14 @@ from __future__ import annotations
 import dataclasses
 import logging
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from babciobot.cli import run_mode
 from babciobot.config import GroupConfig, ModeConfig, ModeOverride
+from babciobot.db.schema import connect, init_db
+from babciobot.materials import MaterialsRepository
 from babciobot.modes.base import MaterialDraft, Part
 
 MINIMAL_CONFIG = """
@@ -84,6 +86,42 @@ class BrokenMode:
     def on_reply(self, talk: Any, text: str) -> str | None:
         """Never called in this test."""
         return None
+
+
+class DedupeMode:
+    """A material mode used to exercise the recent-post guard."""
+
+    name = "dedupe"
+    produces_material = True
+
+    def build(self, ctx: Any) -> MaterialDraft:
+        """Return a tiny material; the guard must stop this before it is stored."""
+        return MaterialDraft(mode=self.name, text="hello", answer_key="the key")
+
+    def on_reply(self, talk: Any, text: str) -> str | None:
+        """Never called in this test."""
+        return None
+
+
+def seed_posted(config: Any, mode: str, *, minutes_ago: int) -> None:
+    """Store one already-posted material ``minutes_ago`` before the test clock."""
+    init_db(config.storage.db_path)
+    conn = connect(config.storage.db_path)
+    try:
+        repository = MaterialsRepository(conn)
+        posted = FixedClock().now() - timedelta(minutes=minutes_ago)
+        stored = repository.create(
+            mode=mode,
+            group_slug="main",
+            content_json='{"text": "old"}',
+            answer_key_json=None,
+            now_iso=posted.isoformat(),
+        )
+        repository.mark_posted(
+            stored.id, group_message_id=1, now_iso=posted.isoformat()
+        )
+    finally:
+        conn.close()
 
 
 class LoudMode:
@@ -220,6 +258,75 @@ def test_dry_run_builds_but_does_not_store_or_post(tmp_config: Any, capsys: Any)
     out = capsys.readouterr().out
     assert "dry-run" in out
     assert "2026-01-02" in out  # the built material is previewed
+
+
+def test_a_recent_post_skips_the_run(tmp_config: Any, monkeypatch: Any, capsys: Any) -> None:
+    """Two triggers close together must not post the material twice."""
+    config = dataclasses.replace(
+        tmp_config, modes={"dedupe": ModeConfig(settings={"min_minutes_between_runs": 60})}
+    )
+    seed_posted(config, "dedupe", minutes_ago=10)
+    monkeypatch.setattr(run_mode, "get_mode", lambda name: DedupeMode())
+    store, poster = FakeStore(), FakePoster()
+
+    code = run_mode.run("dedupe", config, store=store, poster=poster, clock=FixedClock())
+
+    assert code == 0
+    assert store.saved == [] and poster.posts == []
+    out = capsys.readouterr().out
+    assert "skipped" in out and "min_minutes_between_runs=60" in out
+
+
+def test_an_old_post_does_not_skip_the_run(tmp_config: Any, monkeypatch: Any) -> None:
+    """Outside the window the mode runs normally, so a daily schedule still posts."""
+    config = dataclasses.replace(
+        tmp_config, modes={"dedupe": ModeConfig(settings={"min_minutes_between_runs": 60})}
+    )
+    seed_posted(config, "dedupe", minutes_ago=120)
+    monkeypatch.setattr(run_mode, "get_mode", lambda name: DedupeMode())
+    store, poster = FakeStore(), FakePoster()
+
+    code = run_mode.run("dedupe", config, store=store, poster=poster, clock=FixedClock())
+
+    assert code == 0
+    assert len(store.saved) == 1 and poster.posts
+
+
+def test_dry_run_ignores_the_recent_post_guard(
+    tmp_config: Any, monkeypatch: Any, capsys: Any
+) -> None:
+    """A preview never stores or posts, so a recent material must not block it."""
+    config = dataclasses.replace(
+        tmp_config, modes={"dedupe": ModeConfig(settings={"min_minutes_between_runs": 60})}
+    )
+    seed_posted(config, "dedupe", minutes_ago=5)
+    monkeypatch.setattr(run_mode, "get_mode", lambda name: DedupeMode())
+    store, poster = FakeStore(), FakePoster()
+
+    code = run_mode.run(
+        "dedupe", config, dry_run=True, store=store, poster=poster, clock=FixedClock()
+    )
+
+    assert code == 0
+    assert store.saved == [] and poster.posts == []
+    assert "dry-run" in capsys.readouterr().out
+
+
+def test_bad_dedupe_minutes_exits_one(tmp_config: Any, monkeypatch: Any) -> None:
+    """A typo in the knob is a visible config failure, not a silent no-op."""
+    config = dataclasses.replace(
+        tmp_config,
+        modes={"dedupe": ModeConfig(settings={"min_minutes_between_runs": "soon"})},
+    )
+    monkeypatch.setattr(run_mode, "get_mode", lambda name: DedupeMode())
+    poster = FakePoster()
+
+    code = run_mode.run(
+        "dedupe", config, store=FakeStore(), poster=poster, clock=FixedClock()
+    )
+
+    assert code == 1
+    assert any("min_minutes_between_runs" in message for message in poster.errors)
 
 
 def test_dry_run_is_visible_to_the_mode_context(
