@@ -31,6 +31,7 @@ from telegram import Update
 from telegram.constants import ChatType
 from telegram.ext import ContextTypes
 
+from babciobot.bot.coaching import handle_dm, mode_for
 from babciobot.bot.status import collect_status
 from babciobot.coach.messages import (
     ask_for_reason,
@@ -319,8 +320,13 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     )
 
 
-async def echo_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Echo a text message: everything in a DM, only addressed messages in the group."""
+async def coach_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Answer a text message: the coaching loop in a DM, the DM nudge in a group.
+
+    A DM from a configured learner goes through :func:`handle_dm`; bot commands are
+    registered separately and never reach this handler. With no chat ids configured the
+    FYR-183 placeholder echo keeps working so the ids can still be captured.
+    """
     config = _config_of(context)
     gated = _gate(update, config)
     if gated is None:
@@ -330,16 +336,24 @@ async def echo_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     if message is None:
         return
     text = (getattr(message, "text", None) or "").strip()
-    reply = compose_echo(
-        text,
-        chat_type=chat_type,
-        bot_username=config.telegram.bot_username,
-        reply_to_bot=_reply_to_bot(update, config.telegram.bot_username),
-    )
+    if not text:
+        log.debug("empty message for chat_id=%s (nothing to answer)", chat_id)
+        return
+
+    learner = config.learner_for_chat(chat_id) if chat_type == ChatType.PRIVATE else None
+    if learner is None:
+        reply = compose_echo(
+            text,
+            chat_type=chat_type,
+            bot_username=config.telegram.bot_username,
+            reply_to_bot=_reply_to_bot(update, config.telegram.bot_username),
+        )
+    else:
+        reply = await asyncio.to_thread(handle_dm, config, learner, chat_id, text)
     if reply is None:
         log.debug("no reply for chat_id=%s type=%s (not addressed)", chat_id, chat_type)
         return
-    log.info("echo chat_id=%s type=%s chars=%d", chat_id, chat_type, len(text))
+    log.info("reply chat_id=%s type=%s chars=%d", chat_id, chat_type, len(text))
     await message.reply_text(reply)
 
 
@@ -408,10 +422,12 @@ __all__ = [
     "CONFIG_KEY",
     "STARTED_AT_KEY",
     "chat_allowed",
+    "coach_message",
     "compose_echo",
-    "echo_message",
+    "handle_dm",
     "is_addressed_to_bot",
     "is_bootstrap_mode",
+    "mode_for",
     "on_error",
     "open_talk_from_start",
     "parse_start_material",

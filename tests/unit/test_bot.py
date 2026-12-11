@@ -8,17 +8,21 @@ the handlers actually touch, which is the point of keeping the handlers thin.
 from __future__ import annotations
 
 import sqlite3
+import threading
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from babciobot.bot import handlers
+from babciobot.bot import coaching, handlers
 from babciobot.bot.app import build_application, init_database, log_startup_state
 from babciobot.bot.logging_setup import configure_logging
 from babciobot.bot.status import check_database, collect_status
+from babciobot.coach.messages import coach_failed, no_open_talk
 from babciobot.db import SCHEMA_VERSION, connect, schema_version
+from babciobot.db.learners import ensure_learner
+from babciobot.llm import LlmClientError
 from babciobot.materials import MaterialsRepository
 from tests.unit.conftest import make_config
 
@@ -85,7 +89,7 @@ def test_allowlist_active_once_any_id_configured(configured_config):
 @pytest.mark.asyncio
 async def test_unknown_chat_is_ignored_silently(configured_config):
     update = make_update("cześć", chat_id=987654, chat_type=PRIVATE)
-    await handlers.echo_message(update, make_context(configured_config))
+    await handlers.coach_message(update, make_context(configured_config))
     assert update.effective_message.replies == []
 
 
@@ -192,23 +196,24 @@ def test_group_echo_ignores_a_message_addressed_to_another_bot():
 
 
 @pytest.mark.asyncio
-async def test_echo_handler_replies_in_dm(configured_config):
-    update = make_update("Ja jest w domu", chat_id=111111, chat_type=PRIVATE)
-    await handlers.echo_message(update, make_context(configured_config))
+async def test_bootstrap_dm_still_echoes_before_a_learner_is_configured(tmp_config):
+    """With no chat ids there is no learner to coach; the FYR-183 echo keeps working."""
+    update = make_update("Ja jest w domu", chat_id=555, chat_type=PRIVATE)
+    await handlers.coach_message(update, make_context(tmp_config))
     assert update.effective_message.replies == ["Echo: Ja jest w domu"]
 
 
 @pytest.mark.asyncio
-async def test_echo_handler_stays_quiet_in_group_when_not_addressed(configured_config):
+async def test_coach_message_stays_quiet_in_group_when_not_addressed(configured_config):
     update = make_update("Piotr, jak leci?", chat_id=-1001234567890, chat_type=SUPERGROUP)
-    await handlers.echo_message(update, make_context(configured_config))
+    await handlers.coach_message(update, make_context(configured_config))
     assert update.effective_message.replies == []
 
 
 @pytest.mark.asyncio
-async def test_echo_handler_replies_in_group_when_mentioned(configured_config):
+async def test_coach_message_replies_in_group_when_mentioned(configured_config):
     update = make_update("@babciobot hej", chat_id=-1001234567890, chat_type=SUPERGROUP)
-    await handlers.echo_message(update, make_context(configured_config))
+    await handlers.coach_message(update, make_context(configured_config))
     assert update.effective_message.replies and "Echo: hej" in update.effective_message.replies[0]
 
 
@@ -474,3 +479,183 @@ def test_configure_logging_creates_a_rotating_file(tmp_config):
     before = len(__import__("logging").getLogger().handlers)
     configure_logging(tmp_config, console=False)
     assert len(__import__("logging").getLogger().handlers) == before
+
+
+# ------------------------------------------------------- private-chat coaching loop
+
+
+class FakeCoachLlm:
+    """Stand-in for ``LLMClient``: records calls and returns one fixed answer."""
+
+    def __init__(self, answer: str = "Spróbuj: Idę do sklepu.", error: Exception | None = None) -> None:
+        self.answer = answer
+        self.error = error
+        self.calls: list[tuple[str, list[dict[str, str]]]] = []
+
+    def complete(self, job: str, messages: list[dict[str, str]]) -> str:
+        self.calls.append((job, messages))
+        if self.error is not None:
+            raise self.error
+        return self.answer
+
+
+ANSWER_KEY = '{"text": "1. Я йду до школи. → Idę do szkoły."}'
+
+
+def _coach_setup(
+    config: Any,
+    *,
+    last_active: str | None = None,
+) -> tuple[Any, int, int]:
+    """Initialise the DB and give Ania one open talk about a flashcards material."""
+    init_database(config)
+    conn = connect(config.storage.db_path)
+    try:
+        repo = MaterialsRepository(conn)
+        learner = ensure_learner(conn, slug="ania", display_name="Ania")
+        material = repo.create(
+            mode="flashcards",
+            group_slug="ania-piotr",
+            content_json='{"text": "1. Я йду до школи.\\n🇵🇱 Idę do szkoły."}',
+            answer_key_json=ANSWER_KEY,
+            now_iso="2026-12-10T09:00:00+00:00",
+        )
+        talk = repo.open_talk(
+            learner_id=learner.id,
+            material_id=material.id,
+            now_iso=last_active or datetime.now(tz=UTC).isoformat(),
+        )
+    finally:
+        conn.close()
+    return config.learners["ania"], material.id, talk.id
+
+
+def _message_rows(config: Any) -> list[sqlite3.Row]:
+    """Return the messages log, oldest first."""
+    conn = connect(config.storage.db_path)
+    try:
+        return conn.execute(
+            "SELECT direction, text, talk_id FROM messages ORDER BY id"
+        ).fetchall()
+    finally:
+        conn.close()
+
+
+def _talk_row(config: Any, talk_id: int) -> sqlite3.Row:
+    """Return one talks row."""
+    conn = connect(config.storage.db_path)
+    try:
+        return conn.execute("SELECT * FROM talks WHERE id = ?", (talk_id,)).fetchone()
+    finally:
+        conn.close()
+
+
+def test_handle_dm_answers_through_the_coach_and_stores_both_turns(configured_config):
+    learner, material_id, talk_id = _coach_setup(configured_config)
+    llm = FakeCoachLlm("Prawie dobrze — Idę do sklepu.")
+
+    answer = handlers.handle_dm(configured_config, learner, 111111, "Ja idę do sklep.", llm=llm)
+
+    assert answer == "Prawie dobrze — Idę do sklepu."
+    job, messages = llm.calls[0]
+    assert job == "coach"
+    assert messages[0]["role"] == "system" and "Ukrainian" in messages[0]["content"]
+    assert any("Ukrainian → Polish" in message["content"] for message in messages)
+    assert messages[-1] == {"role": "user", "content": "Ja idę do sklep."}
+    rows = _message_rows(configured_config)
+    assert [(row["direction"], row["text"]) for row in rows] == [
+        ("in", "Ja idę do sklep."),
+        ("out", answer),
+    ]
+    assert all(row["talk_id"] == talk_id for row in rows)
+
+
+def test_handle_dm_feeds_the_talk_history_back_to_the_coach(configured_config):
+    """Multi-turn: the second answer sees the first question and the coach's reply."""
+    learner, _, _ = _coach_setup(configured_config)
+    llm = FakeCoachLlm()
+
+    handlers.handle_dm(configured_config, learner, 111111, "pierwsza wiadomość", llm=llm)
+    handlers.handle_dm(configured_config, learner, 111111, "druga wiadomość", llm=llm)
+
+    contents = [message["content"] for message in llm.calls[1][1]]
+    assert "pierwsza wiadomość" in contents
+    assert llm.answer in contents
+    assert llm.calls[1][1][-1] == {"role": "user", "content": "druga wiadomość"}
+
+
+def test_handle_dm_without_an_open_talk_asks_for_a_work_button(configured_config):
+    init_database(configured_config)
+    learner = configured_config.learners["ania"]
+    llm = FakeCoachLlm()
+
+    answer = handlers.handle_dm(configured_config, learner, 111111, "Cześć", llm=llm)
+
+    assert answer == no_open_talk("uk")
+    assert llm.calls == []
+    assert _message_rows(configured_config) == []
+
+
+def test_handle_dm_closes_an_idle_talk_lazily(configured_config):
+    """Nothing runs at the mark; the next message sees the talk is stale and closes it."""
+    stale = (datetime.now(tz=UTC) - timedelta(minutes=90)).isoformat()
+    learner, _, talk_id = _coach_setup(configured_config, last_active=stale)
+    llm = FakeCoachLlm()
+
+    answer = handlers.handle_dm(configured_config, learner, 111111, "Jesteś tam?", llm=llm)
+
+    assert answer == no_open_talk("uk")
+    assert _talk_row(configured_config, talk_id)["closed_at"] is not None
+    assert llm.calls == []
+
+
+def test_handle_dm_lets_the_mode_answer_without_the_llm(configured_config, monkeypatch):
+    learner, _, _ = _coach_setup(configured_config)
+    llm = FakeCoachLlm()
+
+    class StubMode:
+        def on_reply(self, talk: Any, material: Any, text: str) -> str:
+            return "Наступна картка: Вона любить спорт."
+
+        def coach_brief(self, material: Any) -> str:
+            return ""
+
+    monkeypatch.setattr(coaching, "mode_for", lambda name: StubMode())
+
+    answer = handlers.handle_dm(configured_config, learner, 111111, "/dalej", llm=llm)
+
+    assert answer == "Наступна картка: Вона любить спорт."
+    assert llm.calls == []
+    rows = _message_rows(configured_config)
+    assert [row["direction"] for row in rows] == ["in", "out"]
+
+
+def test_handle_dm_survives_an_llm_failure(configured_config):
+    learner, _, _ = _coach_setup(configured_config)
+    llm = FakeCoachLlm(error=LlmClientError("ollama is down"))
+
+    answer = handlers.handle_dm(configured_config, learner, 111111, "Cześć", llm=llm)
+
+    assert answer == coach_failed("uk")
+    rows = _message_rows(configured_config)
+    assert [(row["direction"], row["text"]) for row in rows] == [("in", "Cześć")]
+
+
+@pytest.mark.asyncio
+async def test_coach_message_runs_the_sync_work_off_the_event_loop(configured_config, monkeypatch):
+    """The LLM client is sync; the handler must not block long polling on it."""
+    init_database(configured_config)
+    seen: dict[str, int] = {}
+
+    def fake_handle_dm(config: Any, learner: Any, chat_id: int, text: str) -> str:
+        seen["thread"] = threading.get_ident()
+        return "odpowiedź"
+
+    monkeypatch.setattr(handlers, "handle_dm", fake_handle_dm)
+    main_thread = threading.get_ident()
+
+    update = make_update("Cześć", chat_id=111111, chat_type=PRIVATE)
+    await handlers.coach_message(update, make_context(configured_config))
+
+    assert seen["thread"] != main_thread
+    assert update.effective_message.replies == ["odpowiedź"]

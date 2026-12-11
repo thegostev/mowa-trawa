@@ -13,7 +13,8 @@ from collections.abc import Callable
 from datetime import datetime
 
 from babciobot.config import Config
-from babciobot.modes.base import MaterialDraft, ModeContext, ReportDraft, Talk
+from babciobot.materials.models import Material, Talk
+from babciobot.modes.base import ModeContext, ReportDraft
 from babciobot.modes.heartbeat.stats import (
     HeartbeatSnapshot,
     read_snapshot,
@@ -40,10 +41,10 @@ class HeartbeatMode:
         snapshot = self._read_snapshot(ctx.config, ctx.clock.now())
         return ReportDraft(text=render_report(snapshot))
 
-    def on_reply(self, talk: Talk, text: str) -> str | None:
+    def on_reply(self, talk: Talk, material: Material, text: str) -> str | None:
         """Heartbeat has no coaching talk; defer every reply to the coach."""
         return None
 
-    def coach_brief(self, material: MaterialDraft) -> str:
+    def coach_brief(self, material: Material) -> str:
         """The heartbeat produces no material, so there is nothing to brief."""
         return ""

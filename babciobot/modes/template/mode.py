@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
-from babciobot.modes.base import MaterialDraft, ModeContext, Talk
+import json
+
+from babciobot.materials.models import Material, Talk
+from babciobot.modes.base import MaterialDraft, ModeContext
 
 
 class TemplateMode:
     """One small text material; replace this folder with a real mode when it lands.
 
     A real mode keeps this exact shape — ``name``, ``build(ctx) -> MaterialDraft`` and
-    ``on_reply(talk, text)`` — and registers itself in ``babciobot.modes``. The runner
-    never names a mode, so nothing outside the registry changes.
+    ``on_reply(talk, material, text)`` — and registers itself in ``babciobot.modes``. The
+    runner never names a mode, so nothing outside the registry changes.
     """
 
     name = "template"
@@ -25,10 +28,15 @@ class TemplateMode:
             answer_key="The template has no answer key.",
         )
 
-    def on_reply(self, talk: Talk, text: str) -> str | None:
+    def on_reply(self, talk: Talk, material: Material, text: str) -> str | None:
         """Defer every reply to the coach (LAG-1180 settles the final split)."""
         return None
 
-    def coach_brief(self, material: MaterialDraft) -> str:
+    def coach_brief(self, material: Material) -> str:
         """The template has no answer to compare against."""
-        return material.answer_key or "The template material has no answer key."
+        try:
+            payload = json.loads(material.answer_key_json or "{}")
+        except json.JSONDecodeError:
+            payload = {}
+        text = str(payload.get("text") or "") if isinstance(payload, dict) else ""
+        return text or "The template material has no answer key."
