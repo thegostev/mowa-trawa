@@ -230,6 +230,27 @@ class ImagesConfig:
 
 
 @dataclass(frozen=True)
+class SpeechConfig:
+    """``[speech]`` — how a Telegram voice note becomes a transcript (LAG-1171).
+
+    The backend is a one-line switch (Superwhisper today). ``mode_key`` is Superwhisper's
+    generated key for the Mowa mode; the display name is the stable part, so the
+    transcriber falls back to looking the mode up by name. ``restore_mode_key`` is the mode
+    the shared Mac is returned to after each note (the meetings daemon uses ``custom``).
+    """
+
+    backend: str = "superwhisper"
+    mode_key: str = "mowa"
+    restore_mode_key: str = "custom"
+    recordings_dir: Path = Path("~/Documents/superwhisper/recordings")
+    modes_dir: Path = Path("~/Documents/superwhisper/modes")
+    lock_path: Path = Path("~/.superwhisper.lock")
+    timeout_seconds: float = 120.0
+    lock_timeout_seconds: int = 120
+    max_seconds: int = 180
+
+
+@dataclass(frozen=True)
 class Config:
     """Resolved config — all knobs from ``config.toml`` plus the repo root."""
 
@@ -243,6 +264,7 @@ class Config:
     models: dict[str, str] = field(default_factory=dict)
     learners: dict[str, LearnerConfig] = field(default_factory=dict)
     images: ImagesConfig = field(default_factory=ImagesConfig)
+    speech: SpeechConfig = field(default_factory=SpeechConfig)
     exam: ExamConfig = field(default_factory=ExamConfig)
     modes: dict[str, ModeConfig] = field(default_factory=dict)
     groups: dict[str, GroupConfig] = field(default_factory=dict)
@@ -580,6 +602,50 @@ def _parse_images(raw: dict[str, object]) -> ImagesConfig:
     return ImagesConfig(provider=provider, model=model, timeout_seconds=timeout_seconds)
 
 
+def _parse_speech(raw: object, repo_root: Path) -> SpeechConfig:
+    """Build ``SpeechConfig`` from the optional ``[speech]`` table.
+
+    ``~`` in a path is expanded; a relative path resolves against the repo root.
+
+    Raises:
+        ConfigError: if ``[speech]`` is not a table or a value is not coercible.
+    """
+    if not isinstance(raw, dict):
+        raise ConfigError(
+            "[speech] must be a table, e.g. [speech] / backend = \"superwhisper\"."
+        )
+
+    def path_of(key: str, default: Path) -> Path:
+        value = Path(str(raw.get(key, default))).expanduser()
+        return value if value.is_absolute() else repo_root / value
+
+    try:
+        timeout_seconds = _as_float(
+            raw.get("timeout_seconds", SpeechConfig.timeout_seconds)
+        )
+        lock_timeout_seconds = _as_int(
+            raw.get("lock_timeout_seconds", SpeechConfig.lock_timeout_seconds)
+        )
+        max_seconds = _as_int(raw.get("max_seconds", SpeechConfig.max_seconds))
+    except (TypeError, ValueError) as exc:
+        raise ConfigError(f"Bad [speech] value: {exc}") from exc
+    if timeout_seconds <= 0 or lock_timeout_seconds <= 0 or max_seconds <= 0:
+        raise ConfigError("[speech] timeout, lock timeout and max_seconds must be positive.")
+    return SpeechConfig(
+        backend=str(raw.get("backend", SpeechConfig.backend)).strip().lower(),
+        mode_key=str(raw.get("mode_key", SpeechConfig.mode_key)).strip(),
+        restore_mode_key=str(
+            raw.get("restore_mode_key", SpeechConfig.restore_mode_key)
+        ).strip(),
+        recordings_dir=path_of("recordings_dir", SpeechConfig.recordings_dir),
+        modes_dir=path_of("modes_dir", SpeechConfig.modes_dir),
+        lock_path=path_of("lock_path", SpeechConfig.lock_path),
+        timeout_seconds=timeout_seconds,
+        lock_timeout_seconds=lock_timeout_seconds,
+        max_seconds=max_seconds,
+    )
+
+
 def _parse_exam_date(value: object) -> dt_date | None:
     """Parse a strict ISO ``YYYY-MM-DD`` date; empty or absent means no exam date.
 
@@ -723,6 +789,7 @@ def load_config(
     chats = _parse_chats(raw.get("chats", {}), learners)
     groups = _parse_groups(raw.get("groups", {}), chats)
     images = _parse_images(raw.get("images", {}))
+    speech = _parse_speech(raw.get("speech", {}), repo_root)
     exam = _parse_exam(raw.get("exam", {}))
     modes = _parse_modes(raw.get("modes", {}))
     coach = _parse_coach(raw.get("coach", {}))
@@ -741,6 +808,7 @@ def load_config(
         models=models,
         learners=learners,
         images=images,
+        speech=speech,
         exam=exam,
         modes=modes,
         groups=groups,

@@ -104,6 +104,28 @@ model = "gemini-3.1-flash-image"
 # Per-request timeout; generation usually takes 5-15 seconds.
 timeout_seconds = 60
 
+[speech]
+# Voice answers (LAG-1171). A Telegram voice note (OGG/Opus, <= max_seconds) is converted
+# to 16 kHz mono WAV, handed to Superwhisper's Mowa mode, and transcribed with word
+# timestamps. The transcript becomes the learner's turn and the coach sees the speech
+# numbers. ffmpeg + ffprobe must be on PATH.
+backend = "superwhisper"
+# Superwhisper generates the key for a custom mode; the display name "Mowa" is the stable
+# part and is looked up when this key no longer matches. Today's key is custom-ANID.
+mode_key = "mowa"
+# The shared Mac is returned to the meetings mode after each note.
+restore_mode_key = "custom"
+# Where Superwhisper writes recordings and modes (iCloud-synced; the bot deletes its own).
+recordings_dir = "~/Documents/superwhisper/recordings"
+modes_dir = "~/Documents/superwhisper/modes"
+# One lock for the bot, the meetings daemon and podscribe.
+lock_path = "~/.superwhisper.lock"
+# How long to wait for a transcript, and for the shared lock, before answering "busy".
+timeout_seconds = 120
+lock_timeout_seconds = 120
+# Product limit: 3 minutes. Longer notes must be sent in parts.
+max_seconds = 180
+
 [exam]
 # Optional telc exam date, strict ISO YYYY-MM-DD. Absent or empty means no countdown;
 # the coach and modes then behave exactly as if there were no exam. Keep the real date
