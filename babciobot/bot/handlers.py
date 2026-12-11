@@ -39,6 +39,7 @@ from babciobot.bot.coaching import handle_dm, mode_for
 from babciobot.bot.status import collect_status
 from babciobot.coach.messages import (
     ask_for_reason,
+    pronunciation_coach,
     talk_opened,
     thank_you,
     unknown_material,
@@ -58,6 +59,7 @@ from babciobot.speech import (
     check_length,
     duration_seconds,
     make_transcriber,
+    pronunciation_hint,
     speech_numbers,
     to_wav,
 )
@@ -438,50 +440,65 @@ async def voice_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     temp_dir = Path(tempfile.mkdtemp(prefix="babciobot-voice-"))
     ogg, wav = temp_dir / "voice.oga", temp_dir / "voice.wav"
     try:
-        telegram_file = await context.bot.get_file(voice.file_id)
-        await telegram_file.download_to_drive(ogg)
+        try:
+            telegram_file = await context.bot.get_file(voice.file_id)
+            await telegram_file.download_to_drive(ogg)
+            log.info(
+                "voice downloaded chat_id=%s learner=%s duration=%ss",
+                chat_id,
+                learner.key,
+                voice.duration,
+            )
+            transcript, numbers = await asyncio.to_thread(
+                transcribe_voice, config, ogg, wav
+            )
+        except AudioTooLong:
+            await message.reply_text(
+                voice_too_long(config.speech.max_seconds, language)
+            )
+            return
+        except TranscriberBusy:
+            log.info("voice busy chat_id=%s learner=%s", chat_id, learner.key)
+            await message.reply_text(voice_busy(language))
+            return
+        except Exception as exc:  # noqa: BLE001 - the learner always gets one line
+            log.warning(
+                "voice transcription failed chat_id=%s learner=%s: %s: %s",
+                chat_id,
+                learner.key,
+                type(exc).__name__,
+                exc,
+            )
+            await message.reply_text(voice_unclear(language))
+            return
+
+        if not transcript:
+            await message.reply_text(voice_unclear(language))
+            return
         log.info(
-            "voice downloaded chat_id=%s learner=%s duration=%ss",
+            "voice transcribed chat_id=%s learner=%s chars=%d",
             chat_id,
             learner.key,
-            voice.duration,
+            len(transcript),
         )
-        transcript, numbers = await asyncio.to_thread(
-            transcribe_voice, config, ogg, wav
+        # Start the hint while the coach composes; the WAV lives until the outer finally.
+        hint_task = asyncio.create_task(
+            asyncio.to_thread(pronunciation_hint, config, wav, language)
         )
-    except AudioTooLong:
-        await message.reply_text(voice_too_long(config.speech.max_seconds, language))
-        return
-    except TranscriberBusy:
-        log.info("voice busy chat_id=%s learner=%s", chat_id, learner.key)
-        await message.reply_text(voice_busy(language))
-        return
-    except Exception as exc:  # noqa: BLE001 - the learner always gets one short line
-        log.warning(
-            "voice transcription failed chat_id=%s learner=%s: %s: %s",
-            chat_id,
-            learner.key,
-            type(exc).__name__,
-            exc,
+        reply = await asyncio.to_thread(
+            handle_dm, config, learner, chat_id, transcript, voice=numbers
         )
-        await message.reply_text(voice_unclear(language))
-        return
+        await _send_coach_reply(message, reply, chat_id=chat_id)
+        hint = await hint_task
+        if hint:
+            # A separate message on purpose: the hint is not the coach's answer. It goes
+            # through the same Markdown -> Telegram HTML path, with the same fallback.
+            await _send_coach_reply(
+                message, pronunciation_coach(hint, language), chat_id=chat_id
+            )
+            log.info("pronunciation hint sent chat_id=%s chars=%d", chat_id, len(hint))
     finally:
         shutil.rmtree(temp_dir, ignore_errors=True)
-
-    if not transcript:
-        await message.reply_text(voice_unclear(language))
-        return
-    log.info(
-        "voice transcribed chat_id=%s learner=%s chars=%d",
-        chat_id,
-        learner.key,
-        len(transcript),
-    )
-    reply = await asyncio.to_thread(
-        handle_dm, config, learner, chat_id, transcript, voice=numbers
-    )
-    await _send_coach_reply(message, reply, chat_id=chat_id)
 
 
 def record_report(config: Config, learner_slug: str, reason: str) -> int:
