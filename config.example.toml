@@ -34,6 +34,7 @@ grading    = "glm-5.3-flash"  # chosen 11 Dec; T-08 (FYR-172) re-benchmarks and 
 # Flashcards: the writer drafts Polish, the checker must be a DIFFERENT model (LAG-1174).
 flashcards_generate = "deepseek-v4.1-flash"  # LAG-535 benchmark pick
 flashcards_check    = "glm-5.3-flash"
+picture_scene       = "deepseek-v4.1-flash"  # LAG-1177 scene prompt writer
 
 [telegram]
 # Long-polling (getUpdates) — no public IP, no webhook, no inbound firewall hole.
@@ -134,3 +135,13 @@ max_words = 6
 # flashcards_check. They MUST differ: the writer drafts, a second model checks.
 # writer_model  = "deepseek-v4.1-flash"
 # checker_model = "glm-5.3-flash"
+
+[modes.picture]
+# telc oral 1 (LAG-1177): one generated picture plus three speaking questions, posted
+# with the Work button. One run writes a scene prompt (LLM), generates the picture
+# ([images], about $0.04), and posts both. --dry-run prints the prompt and questions and
+# never buys an image. The answer key is the scene prompt; the coach compares text
+# answers against it. Voice answers arrive with LAG-1171.
+enabled = true
+# Model that writes the scene prompt; falls back to [models] picture_scene.
+# scene_model = "deepseek-v4.1-flash"

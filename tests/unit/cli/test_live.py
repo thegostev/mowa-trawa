@@ -77,6 +77,7 @@ class FakeDelivery:
         self.text: list[tuple[int, str]] = []
         self.spoilers: list[tuple[int, str, tuple[str, ...]]] = []
         self.series: list[tuple[int, tuple[tuple[str, tuple[str, ...]], ...]]] = []
+        self.photos: list[tuple[int, bytes, str]] = []
         self.reports: list[str] = []
 
     def post_text(self, material_id: int, text: str) -> None:
@@ -92,6 +93,10 @@ class FakeDelivery:
         self.series.append(
             (material_id, tuple((part.text, tuple(part.hidden)) for part in parts))
         )
+
+    def post_photo(self, material_id: int, photo: bytes, caption: str) -> None:
+        """Record a photo post."""
+        self.photos.append((material_id, photo, caption))
 
     def post_plain_text(self, text: str) -> None:
         """Record a plain report post."""
@@ -156,6 +161,20 @@ def test_delivery_poster_posts_a_part_series_when_the_material_has_parts() -> No
     assert delivery.series == [
         (9, tuple((part.text, part.hidden) for part in parts))
     ]
+
+
+def test_delivery_poster_uses_the_photo_path_when_the_material_has_a_photo() -> None:
+    """A picture material sends the bytes as a photo, caption being its text."""
+    delivery = FakeDelivery()
+    poster = DeliveryPoster(delivery)  # type: ignore[arg-type]
+
+    poster.post(
+        MaterialDraft(mode="picture", text="Opisz zdjęcie.", photo=b"png-bytes"),
+        11,
+    )
+
+    assert delivery.text == [] and delivery.spoilers == [] and delivery.series == []
+    assert delivery.photos == [(11, b"png-bytes", "Opisz zdjęcie.")]
 
 
 def test_dry_run_never_resolves_the_bot_token(tmp_config: Any, capsys: Any) -> None:

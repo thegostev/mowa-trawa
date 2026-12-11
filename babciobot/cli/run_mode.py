@@ -178,7 +178,12 @@ def run(
             if store is None:
                 active_store = live_store
 
-        ctx = ModeContext(config=run_config, clock=active_clock, repo_root=config.repo_root)
+        ctx = ModeContext(
+            config=run_config,
+            clock=active_clock,
+            repo_root=config.repo_root,
+            dry_run=dry_run,
+        )
         result = mode.build(ctx)
 
         if not getattr(mode, "produces_material", True):
@@ -205,6 +210,11 @@ def run(
                 _say(
                     f"dry-run: mode={mode_name} group={resolved.slug} "
                     f"would post: {material.text}"
+                )
+            if material.answer_key:
+                _say(
+                    f"dry-run: mode={mode_name} group={resolved.slug} "
+                    f"answer key: {material.answer_key}"
                 )
             return 0
 

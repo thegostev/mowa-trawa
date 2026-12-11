@@ -79,9 +79,13 @@ class DeliveryPoster:
     def post(self, material: MaterialDraft, material_id: int) -> None:
         """Post the material with its Work button, hiding the spoiler fragments.
 
-        A material with ``parts`` goes out as one message per part (flashcards, LAG-1214);
-        the rest keep the one-message path.
+        A material with ``photo`` goes out as a photo with ``text`` as its caption
+        (picture, LAG-1177); a material with ``parts`` goes out as one message per part
+        (flashcards, LAG-1214); the rest keep the one-message path.
         """
+        if material.photo is not None:
+            self._delivery.post_photo(material_id, material.photo, material.text)
+            return
         if material.parts:
             self._delivery.post_spoiler_series(
                 material_id,
