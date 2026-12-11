@@ -6,6 +6,7 @@ partial unique index are exercised, not mocked. No network, no Telegram, no LLM.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 
 import pytest
@@ -109,6 +110,25 @@ def test_mark_posted_is_not_repeatable(repo):
     assert repo.mark_posted(material.id, group_message_id=2, now_iso=utc_now_iso()) is False
     stored = repo.get(material.id)
     assert stored is not None and stored.group_message_id == 1
+
+
+def test_set_message_ids_adds_the_list_to_content_json(repo):
+    """A multi-message material keeps every message id beside its text (LAG-1214)."""
+    material = repo.create(
+        mode="flashcards", content_json='{"text": "x"}', answer_key_json=None, now_iso=utc_now_iso()
+    )
+
+    repo.set_message_ids(material.id, message_ids=(101, 102, 103))
+
+    stored = repo.get(material.id)
+    assert stored is not None
+    assert json.loads(stored.content_json) == {"text": "x", "message_ids": [101, 102, 103]}
+
+
+def test_set_message_ids_rejects_an_unknown_material(repo):
+    """Writing ids for a row that does not exist is a caller bug, not a silent no-op."""
+    with pytest.raises(KeyError):
+        repo.set_message_ids(999, message_ids=(1,))
 
 
 def test_latest_posted_skips_created_and_failed_materials(repo):

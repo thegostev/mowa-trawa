@@ -42,6 +42,19 @@ class SystemClock:
 
 
 @dataclass(frozen=True)
+class Part:
+    """One message of a material that delivery posts as a series of messages.
+
+    ``hidden`` lists fragments of ``text`` that delivery hides behind Telegram spoilers.
+    A material with several parts is posted one message per part, so a tap reveals only
+    that part's spoiler (LAG-1214).
+    """
+
+    text: str
+    hidden: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class MaterialDraft:
     """One run's training material, in the minimal shape the runner needs.
 
@@ -50,7 +63,9 @@ class MaterialDraft:
 
     ``hidden`` lists fragments of ``text`` that delivery hides behind Telegram spoilers
     (flashcards put the Polish translation there). ``elements`` lists the material's
-    individual items, so a mode can refuse to repeat one it published before.
+    individual items, so a mode can refuse to repeat one it published before. ``parts``,
+    when not empty, is what delivery posts: one message per part. ``text`` stays the full
+    one-message rendering for storage, ``elements`` and the coach brief.
     """
 
     mode: str
@@ -58,6 +73,7 @@ class MaterialDraft:
     answer_key: str | None = None
     hidden: tuple[str, ...] = ()
     elements: tuple[str, ...] = ()
+    parts: tuple[Part, ...] = ()
 
 
 @dataclass(frozen=True)

@@ -11,7 +11,7 @@ import json
 
 from babciobot.config import Config
 from babciobot.db.schema import connect, utc_now_iso
-from babciobot.delivery import Delivery, SqliteGroupChatIdStore
+from babciobot.delivery import Delivery, SpoilerPart, SqliteGroupChatIdStore
 from babciobot.materials import MaterialsRepository
 from babciobot.modes.base import MaterialDraft, MaterialStore, Poster, ReportDraft
 
@@ -29,15 +29,20 @@ class RepositoryMaterialStore:
         """Insert the draft as ``created`` and return its id.
 
         The mode text is stored as JSON so a real mode can later put a richer structure in
-        the same column without a schema change. ``hidden`` and ``elements`` travel with
-        it: delivery needs the spoiler fragments, and the mode's next run needs the items
-        it must not repeat.
+        the same column without a schema change. ``hidden``, ``elements`` and ``parts``
+        travel with it: delivery needs the spoiler fragments, the mode's next run needs the
+        items it must not repeat, and the parts let a crashed series be diagnosed.
         """
         content: dict[str, object] = {"text": material.text}
         if material.hidden:
             content["hidden"] = list(material.hidden)
         if material.elements:
             content["elements"] = list(material.elements)
+        if material.parts:
+            content["parts"] = [
+                {"text": part.text, "hidden": list(part.hidden)}
+                for part in material.parts
+            ]
         stored = self._repository.create(
             mode=material.mode,
             content_json=json.dumps(content, ensure_ascii=False),
@@ -69,7 +74,20 @@ class DeliveryPoster:
         self._delivery = delivery
 
     def post(self, material: MaterialDraft, material_id: int) -> None:
-        """Post the material with its Work button, hiding the spoiler fragments."""
+        """Post the material with its Work button, hiding the spoiler fragments.
+
+        A material with ``parts`` goes out as one message per part (flashcards, LAG-1214);
+        the rest keep the one-message path.
+        """
+        if material.parts:
+            self._delivery.post_spoiler_series(
+                material_id,
+                tuple(
+                    SpoilerPart(text=part.text, hidden=part.hidden)
+                    for part in material.parts
+                ),
+            )
+            return
         if material.hidden:
             self._delivery.post_spoiler(
                 material_id, material.text, hidden=material.hidden

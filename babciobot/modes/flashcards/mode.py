@@ -5,9 +5,11 @@ Polish translations. A writer model drafts the pairs, a second, *different* chec
 reviews them, and a failed sentence is replaced before the material is returned. Sentences
 already published are read back from earlier ``flashcards`` materials and never repeated.
 
-``build`` makes the LLM calls (the runner owns storing and posting); ``--dry-run``
-therefore still calls the models but stores nothing. ``coach_brief`` hands the pairs to the
-coach as the answer key (ADR 0002).
+The material is posted as one message per sentence: Telegram opens every spoiler in a
+message on one tap, so separate messages are the only way to reveal one answer alone
+(LAG-1214). ``build`` makes the LLM calls (the runner owns storing and posting);
+``--dry-run`` therefore still calls the models but stores nothing. ``coach_brief`` hands
+the pairs to the coach as the answer key (ADR 0002).
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ from babciobot.config import Config, ConfigError
 from babciobot.db.schema import connect
 from babciobot.llm.client import LLMClient
 from babciobot.materials.repository import MaterialsRepository
-from babciobot.modes.base import MaterialDraft, ModeContext, Talk
+from babciobot.modes.base import MaterialDraft, ModeContext, Part, Talk
 from babciobot.modes.flashcards.generate import (
     CHECK_JOB,
     WRITE_JOB,
@@ -101,11 +103,15 @@ class FlashcardsSettings:
         )
 
 
+def render_pair(index: int, pair: Sentence) -> str:
+    """Render one group message: the Ukrainian sentence with its hidden Polish below."""
+    return f"{index}. {pair.ukrainian}\n🇵🇱 {pair.polish}"
+
+
 def render_pairs(pairs: tuple[Sentence, ...]) -> str:
-    """Render the group post: each Ukrainian sentence with its hidden Polish below."""
+    """Render the full one-message view of the pairs (storage, elements, coach brief)."""
     return "\n\n".join(
-        f"{index}. {pair.ukrainian}\n🇵🇱 {pair.polish}"
-        for index, pair in enumerate(pairs, start=1)
+        render_pair(index, pair) for index, pair in enumerate(pairs, start=1)
     )
 
 
@@ -134,8 +140,8 @@ class FlashcardsMode:
     name = MODE_NAME
     produces_material = True
     coach_brief_header = (
-        "The learner saw Ukrainian sentences with the Polish hidden under spoilers. "
-        "The answer key (Ukrainian → Polish) is:"
+        "The learner saw Ukrainian sentences, each posted as its own message with the "
+        "Polish hidden under a spoiler. The answer key (Ukrainian → Polish) is:"
     )
 
     def __init__(
@@ -179,6 +185,10 @@ class FlashcardsMode:
             answer_key=render_answer_key(pairs),
             hidden=tuple(pair.polish for pair in pairs),
             elements=tuple(pair.ukrainian for pair in pairs),
+            parts=tuple(
+                Part(text=render_pair(index, pair), hidden=(pair.polish,))
+                for index, pair in enumerate(pairs, start=1)
+            ),
         )
 
     def _writer(

@@ -71,10 +71,12 @@ one training material, posts it, exits. Exception: heartbeat makes no training m
 the coach can compare. For picture mode it is the scene prompt itself.
 
 **Three-sentence flashcards** - one training material with three short sentences, 2-6
-words each, shown in Ukrainian; the Polish translation of each is spoiler-hidden. The
-learner says the Polish out loud, then taps to reveal. Polish written by the LLM, checked
-by a second model, never repeated. Has a Work button: tapping it opens a talk where the coach
-answers doubts ("was I right?", "why this form?"). Replaces the old "flashcard" (Polish shown first).
+words each, shown in Ukrainian; the Polish translation of each is spoiler-hidden. Each
+sentence is posted as its own message, so one tap reveals only that answer. The learner
+says the Polish out loud, then taps to reveal. Polish written by the LLM, checked
+by a second model, never repeated. Has a Work button on the last message: tapping it opens
+a talk where the coach answers doubts ("was I right?", "why this form?"). Replaces the old
+"flashcard" (Polish shown first).
 
 **Flagged set** - learner reports that the bot's Polish was wrong, sent with `/zglos` and a
 free-text reason (an **error report**). Not tied to a message; keeps the open talk id when

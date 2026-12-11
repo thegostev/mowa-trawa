@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Sequence
 
 from babciobot.materials.models import Material, MaterialStatus, Talk
 
@@ -147,6 +148,35 @@ class MaterialsRepository:
                 ),
             )
         return cur.rowcount == 1
+
+    def set_message_ids(
+        self, material_id: int, *, message_ids: Sequence[int]
+    ) -> None:
+        """Store every Telegram message id of a multi-message material in ``content_json``.
+
+        The first id is already in ``group_message_id`` (written by :meth:`mark_posted`);
+        the full ``message_ids`` list lets a reply to any message of the material find it
+        (LAG-1198).
+
+        Raises:
+            KeyError: if no material has that id.
+            ValueError: if the stored ``content_json`` is not a JSON object.
+        """
+        material = self.get(material_id)
+        if material is None:
+            raise KeyError(f"Cannot store message ids for unknown material_id={material_id}.")
+        payload = json.loads(material.content_json)
+        if not isinstance(payload, dict):
+            raise ValueError(
+                f"material_id={material_id} content_json is not a JSON object; "
+                "cannot add message_ids."
+            )
+        payload["message_ids"] = list(message_ids)
+        with self._conn:
+            self._conn.execute(
+                "UPDATE materials SET content_json = ? WHERE id = ?",
+                (json.dumps(payload, ensure_ascii=False), material_id),
+            )
 
     def mark_failed(self, material_id: int) -> bool:
         """Move a ``created`` material to ``failed`` so it is never retried blindly.

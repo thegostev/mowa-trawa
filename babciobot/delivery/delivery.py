@@ -28,6 +28,8 @@ from babciobot.delivery.models import (
     PlainResult,
     PostedMaterialStore,
     Sender,
+    SeriesResult,
+    SpoilerPart,
 )
 from babciobot.delivery.render import render_spoiler
 from babciobot.delivery.telegram import TelegramSender
@@ -120,6 +122,91 @@ class Delivery:
         """
         return self._deliver("spoiler", material_id, text=render_spoiler(text, hidden))
 
+    def post_spoiler_series(
+        self, material_id: int, parts: Sequence[SpoilerPart]
+    ) -> SeriesResult:
+        """Post one message per part, each opening only its own spoiler; button on the last.
+
+        Telegram opens every spoiler in one message on a single tap, so a material with
+        several answers is sent as one message per answer (LAG-1214). The first message id
+        is recorded on the material as soon as Telegram accepts it, so a later failure
+        leaves the material posted and a retry never duplicates it.
+
+        Raises:
+            ValueError: if ``parts`` is empty or a hidden fragment is absent from its text.
+            DeliveryError: if a send fails (naming what was already sent) or the message
+                ids cannot be stored after the series was sent.
+        """
+        rendered = tuple(render_spoiler(part.text, part.hidden) for part in parts)
+        if not rendered:
+            raise ValueError("post_spoiler_series needs at least one part.")
+        result = SeriesResult(
+            kind="spoiler_series",
+            material_id=material_id,
+            chat_id=self._group_chat_id,
+            message_ids=(),
+            texts=rendered,
+            parse_mode=PARSE_MODE,
+            button_url=self._discuss_url(material_id),
+            dry_run=self._dry_run,
+        )
+        if self._dry_run:
+            LOG.info(
+                "dry-run: would post spoiler_series material_id=%s as %d messages to chat %s",
+                material_id,
+                len(rendered),
+                self._group_chat_id,
+            )
+            return result
+
+        markup = InlineKeyboardMarkup(
+            [[InlineKeyboardButton(DISCUSS_TEXT, url=result.button_url)]]
+        )
+        sent_ids: list[int] = []
+        for position, text in enumerate(rendered, start=1):
+            try:
+                sent = self._sender.send_message(
+                    self._group_chat_id,
+                    text,
+                    parse_mode=PARSE_MODE,
+                    reply_markup=markup if position == len(rendered) else None,
+                )
+            except GroupMigrated as exc:
+                handle_group_migration(
+                    exc,
+                    group_chat_id=self._group_chat_id,
+                    runtime_config=self._runtime_config,
+                )
+            except Exception as exc:  # noqa: BLE001 - translate the transport into our failure
+                LOG.error(
+                    "spoiler_series failed at part %s/%s: material_id=%s chat=%s: %s: %s",
+                    position,
+                    len(rendered),
+                    material_id,
+                    self._group_chat_id,
+                    type(exc).__name__,
+                    exc,
+                )
+                sent_note = ", ".join(f"message_id={mid}" for mid in sent_ids) or "none"
+                follow_up = (
+                    "The material is marked posted and will not be re-sent."
+                    if sent_ids
+                    else "Nothing was sent; the material is still 'created'."
+                )
+                raise DeliveryError(
+                    f"posted {len(sent_ids)} of {len(rendered)} messages for "
+                    f"material_id={material_id} to group {self._group_chat_id} "
+                    f"({sent_note}) then part {position} failed: {type(exc).__name__}: {exc}. "
+                    f"{follow_up}"
+                ) from exc
+            sent_ids.append(sent.message_id)
+            if position == 1:
+                self._record("spoiler_series", material_id, sent.message_id)
+
+        message_ids = tuple(sent_ids)
+        self._store_message_ids(material_id, message_ids)
+        return replace(result, message_ids=message_ids)
+
     def post_plain_text(self, text: str) -> PlainResult:
         """Post a mode report to the group: escaped text, no Discuss button, no store write."""
         escaped = html.escape(text, quote=False)
@@ -161,7 +248,7 @@ class Delivery:
             )
             return result
         message_id = self._send(result)
-        self._record(result, message_id)
+        self._record(result.kind, result.material_id, message_id)
         return replace(result, message_id=message_id)
 
     def _preview(
@@ -252,36 +339,62 @@ class Delivery:
             ) from exc
         return sent.message_id
 
-    def _record(self, result: DeliveryResult, message_id: int) -> None:
-        """Store the message id on the material, or raise a clear failure."""
+    def _record(self, kind: str, material_id: int, message_id: int) -> None:
+        """Store the first message id on the material, or raise a clear failure."""
         try:
             stored = self._store.mark_posted(
-                result.material_id, group_message_id=message_id, now_iso=self._now_iso()
+                material_id, group_message_id=message_id, now_iso=self._now_iso()
             )
         except Exception as exc:  # noqa: BLE001 - the send succeeded; report the store failure
             LOG.error(
                 "posted %s material_id=%s message_id=%s but storing the id failed: %s: %s",
-                result.kind,
-                result.material_id,
+                kind,
+                material_id,
                 message_id,
                 type(exc).__name__,
                 exc,
             )
             raise DeliveryError(
-                f"posted {result.kind} material_id={result.material_id} to group "
+                f"posted {kind} material_id={material_id} to group "
                 f"{self._group_chat_id} but storing message_id={message_id} failed: "
                 f"{type(exc).__name__}: {exc}"
             ) from exc
         if not stored:
             raise DeliveryError(
-                f"posted {result.kind} material_id={result.material_id} to group "
+                f"posted {kind} material_id={material_id} to group "
                 f"{self._group_chat_id}, but the material was not in 'created' status, so "
                 f"message_id={message_id} was not stored"
             )
         LOG.info(
             "posted %s material_id=%s message_id=%s to chat %s",
-            result.kind,
-            result.material_id,
+            kind,
+            material_id,
             message_id,
+            self._group_chat_id,
+        )
+
+    def _store_message_ids(
+        self, material_id: int, message_ids: Sequence[int]
+    ) -> None:
+        """Store the full message-id list of a series, or raise a clear failure."""
+        try:
+            self._store.set_message_ids(material_id, message_ids=message_ids)
+        except Exception as exc:  # noqa: BLE001 - the series is out; report the store failure
+            LOG.error(
+                "posted spoiler_series material_id=%s as %s but storing the ids failed: %s: %s",
+                material_id,
+                list(message_ids),
+                type(exc).__name__,
+                exc,
+            )
+            raise DeliveryError(
+                f"posted spoiler_series material_id={material_id} to group "
+                f"{self._group_chat_id} as {len(message_ids)} messages but storing the ids "
+                f"{list(message_ids)} failed: {type(exc).__name__}: {exc}"
+            ) from exc
+        LOG.info(
+            "posted spoiler_series material_id=%s message_ids=%s to chat %s",
+            material_id,
+            list(message_ids),
             self._group_chat_id,
         )

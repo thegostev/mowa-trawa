@@ -10,7 +10,7 @@ from typing import Any
 
 from babciobot.cli import run_mode
 from babciobot.config import ModeConfig
-from babciobot.modes.base import MaterialDraft
+from babciobot.modes.base import MaterialDraft, Part
 
 MINIMAL_CONFIG = """
 [llm]
@@ -85,6 +85,25 @@ class BrokenMode:
         return None
 
 
+class SeriesMode:
+    """A mode whose material is posted as one message per part."""
+
+    name = "series"
+    produces_material = True
+
+    def build(self, ctx: Any) -> MaterialDraft:
+        """Return two parts, as flashcards does for two sentences."""
+        return MaterialDraft(
+            mode=self.name,
+            text="part one\n\npart two",
+            parts=(Part(text="part one"), Part(text="part two")),
+        )
+
+    def on_reply(self, talk: Any, text: str) -> str | None:
+        """Never called in this test."""
+        return None
+
+
 def _disabled(config: Any) -> Any:
     """Return a copy of the config with the template mode switched off."""
     return dataclasses.replace(config, modes={"template": ModeConfig(enabled=False)})
@@ -132,6 +151,24 @@ def test_dry_run_builds_but_does_not_store_or_post(tmp_config: Any, capsys: Any)
     out = capsys.readouterr().out
     assert "dry-run" in out
     assert "2026-01-02" in out  # the built material is previewed
+
+
+def test_dry_run_previews_each_part_of_a_series(
+    tmp_config: Any, monkeypatch: Any, capsys: Any
+) -> None:
+    """--dry-run shows all N messages of a part series and sends nothing."""
+    monkeypatch.setattr(run_mode, "get_mode", lambda name: SeriesMode())
+    store, poster = FakeStore(), FakePoster()
+
+    code = run_mode.run(
+        "series", tmp_config, dry_run=True, store=store, poster=poster, clock=FixedClock()
+    )
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "part 1/2: part one" in out
+    assert "part 2/2: part two" in out
+    assert store.saved == [] and poster.posts == []
 
 
 def test_build_failure_exits_one_and_notifies(tmp_config: Any, monkeypatch: Any, capsys: Any) -> None:

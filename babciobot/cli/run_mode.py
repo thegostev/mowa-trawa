@@ -176,7 +176,15 @@ def run(
         material = result
 
         if dry_run:
-            _say(f"dry-run: mode={mode_name} would post: {material.text}")
+            if material.parts:
+                total = len(material.parts)
+                for index, part in enumerate(material.parts, start=1):
+                    _say(
+                        f"dry-run: mode={mode_name} would post part {index}/{total}: "
+                        f"{part.text}"
+                    )
+            else:
+                _say(f"dry-run: mode={mode_name} would post: {material.text}")
             return 0
 
         material_id = active_store.save(material)

@@ -13,7 +13,7 @@ import pytest
 
 from babciobot.config import ConfigError
 from babciobot.db import connect, init_db
-from babciobot.delivery import Delivery, DeliveryError, GroupMigrated
+from babciobot.delivery import Delivery, DeliveryError, GroupMigrated, SpoilerPart
 from babciobot.materials.models import MaterialStatus
 from babciobot.materials.repository import MaterialsRepository
 from tests.unit.delivery.fakes import (
@@ -23,6 +23,19 @@ from tests.unit.delivery.fakes import (
     FakeStore,
     config_with_group,
 )
+
+
+def _parts() -> tuple[SpoilerPart, ...]:
+    """Three flashcards, one Telegram message each."""
+    return (
+        SpoilerPart(text="1. Я йду до школи.\n🇵🇱 Idę do szkoły.", hidden=("Idę do szkoły.",)),
+        SpoilerPart(
+            text="2. Мені треба працювати.\n🇵🇱 Mam dużo pracy.", hidden=("Mam dużo pracy.",)
+        ),
+        SpoilerPart(
+            text="3. Вона любить спорт.\n🇵🇱 Ona lubi sport.", hidden=("Ona lubi sport.",)
+        ),
+    )
 
 
 def _delivery(
@@ -114,6 +127,100 @@ def test_post_spoiler_rejects_a_hidden_part_absent_from_the_text(tmp_config: Any
     """A typo in the hidden parts is a clear error, not a silently visible answer."""
     with pytest.raises(ValueError, match="not found"):
         _delivery(tmp_config).post_spoiler(9, "Ala ma kota", hidden=["Piotr"])
+
+
+def test_post_spoiler_series_sends_one_message_per_part(tmp_config: Any) -> None:
+    """Each sentence is its own message, so one tap reveals only that answer."""
+    sender = FakeSender()
+    result = _delivery(tmp_config, sender=sender).post_spoiler_series(9, _parts())
+
+    assert [call["kind"] for call in sender.calls] == ["text", "text", "text"]
+    assert sender.calls[0]["text"] == (
+        "1. Я йду до школи.\n🇵🇱 <tg-spoiler>Idę do szkoły.</tg-spoiler>"
+    )
+    assert sender.calls[1]["text"].startswith("2. Мені треба працювати.")
+    assert result.kind == "spoiler_series" and result.material_id == 9
+
+
+def test_post_spoiler_series_puts_the_button_only_on_the_last_message(
+    tmp_config: Any,
+) -> None:
+    """One Work button per card: the last message carries the Discuss deep link."""
+    sender = FakeSender()
+    result = _delivery(tmp_config, sender=sender).post_spoiler_series(9, _parts())
+
+    assert sender.calls[0]["reply_markup"] is None
+    assert sender.calls[1]["reply_markup"] is None
+    markup = sender.calls[2]["reply_markup"]
+    assert markup.inline_keyboard[0][0].url == "https://t.me/babciobot?start=m9"
+    assert result.message_ids == (101, 102, 103)
+
+
+def test_post_spoiler_series_records_the_first_id_then_all_ids(tmp_config: Any) -> None:
+    """The first id lands on the material at once; the full list lands after the series."""
+    store = FakeStore()
+    _delivery(tmp_config, store=store).post_spoiler_series(9, _parts())
+
+    assert [mark["group_message_id"] for mark in store.marks] == [101]
+    assert store.message_ids == [(9, (101, 102, 103))]
+
+
+def test_post_spoiler_series_mid_failure_keeps_the_first_id_and_says_what_was_sent(
+    tmp_config: Any,
+) -> None:
+    """Message 1 stays posted, nothing is re-sent, and the error names the progress."""
+    sender = FakeSender(fail_with=RuntimeError("flood control"), fail_on_call=2)
+    store = FakeStore()
+
+    with pytest.raises(DeliveryError, match=r"posted 1 of 3.*message_id=101"):
+        _delivery(tmp_config, sender=sender, store=store).post_spoiler_series(9, _parts())
+
+    assert [mark["group_message_id"] for mark in store.marks] == [101]
+    assert store.message_ids == []
+
+
+def test_post_spoiler_series_first_failure_stores_nothing(tmp_config: Any) -> None:
+    """When message 1 fails the material stays 'created', so nothing is lost or marked."""
+    sender = FakeSender(fail_with=RuntimeError("bad HTML"), fail_on_call=1)
+    store = FakeStore()
+
+    with pytest.raises(DeliveryError, match="posted 0 of 3.*still 'created'"):
+        _delivery(tmp_config, sender=sender, store=store).post_spoiler_series(9, _parts())
+
+    assert store.marks == [] and store.message_ids == []
+
+
+def test_post_spoiler_series_validates_every_part_before_sending(tmp_config: Any) -> None:
+    """A bad hidden fragment fails before the first message leaves."""
+    sender = FakeSender()
+    parts = (SpoilerPart(text="Ala ma kota", hidden=("Piotr",)),)
+
+    with pytest.raises(ValueError, match="not found"):
+        _delivery(tmp_config, sender=sender).post_spoiler_series(1, parts)
+    assert sender.calls == []
+
+
+def test_post_spoiler_series_needs_at_least_one_part(tmp_config: Any) -> None:
+    """An empty series is a caller bug, not a silent no-op."""
+    with pytest.raises(ValueError, match="at least one part"):
+        _delivery(tmp_config).post_spoiler_series(1, ())
+
+
+def test_post_spoiler_series_dry_run_renders_every_part_and_sends_nothing(
+    tmp_config: Any,
+) -> None:
+    """Dry-run shows all N messages, with spoilers rendered, and touches no seam."""
+    sender, store = FakeSender(), FakeStore()
+    result = _delivery(tmp_config, sender=sender, store=store, dry_run=True).post_spoiler_series(
+        4, _parts()
+    )
+
+    assert sender.calls == [] and store.marks == [] and store.message_ids == []
+    assert result.message_ids == ()
+    assert len(result.texts) == 3
+    assert "<tg-spoiler>" in result.texts[0]
+    assert result.dry_run is True
+    assert result.button_url == "https://t.me/babciobot?start=m4"
 
 
 def test_mark_posted_stores_the_telegram_message_id(tmp_config: Any) -> None:
