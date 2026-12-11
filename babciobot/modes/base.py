@@ -67,6 +67,10 @@ class MaterialDraft:
     individual items, so a mode can refuse to repeat one it published before. ``parts``,
     when not empty, is what delivery posts: one message per part. ``text`` stays the full
     one-message rendering for storage, ``elements`` and the coach brief.
+
+    ``photo``, when set, is raw image bytes delivery posts as a photo with ``text`` as
+    the caption (picture mode, LAG-1177). It is not persisted: the answer key carries
+    everything the coach needs later.
     """
 
     mode: str
@@ -75,6 +79,7 @@ class MaterialDraft:
     hidden: tuple[str, ...] = ()
     elements: tuple[str, ...] = ()
     parts: tuple[Part, ...] = ()
+    photo: bytes | None = None
 
 
 @dataclass(frozen=True)
@@ -90,11 +95,17 @@ class ReportDraft:
 
 @dataclass(frozen=True)
 class ModeContext:
-    """Everything ``Mode.build`` may read: config, an injectable clock, the repo root."""
+    """Everything ``Mode.build`` may read: config, an injectable clock, the repo root.
+
+    ``dry_run`` lets a mode skip a side effect whose only purpose is the real post (the
+    picture mode never buys an image for a preview); the LLM calls modes already make in
+    a dry run stay, because the preview needs their output.
+    """
 
     config: Config
     clock: Clock
     repo_root: Path
+    dry_run: bool = False
 
 
 class Mode(Protocol):

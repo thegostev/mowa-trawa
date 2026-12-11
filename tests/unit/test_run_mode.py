@@ -124,6 +124,25 @@ class SettingsMode:
         return None
 
 
+class ContextMode:
+    """A mode that records the context its build saw and returns an answer key."""
+
+    name = "context"
+    produces_material = True
+
+    def __init__(self) -> None:
+        self.contexts: list[Any] = []
+
+    def build(self, ctx: Any) -> MaterialDraft:
+        """Record the context and return a tiny material with a key."""
+        self.contexts.append(ctx)
+        return MaterialDraft(mode=self.name, text="hello", answer_key="the key")
+
+    def on_reply(self, talk: Any, text: str) -> str | None:
+        """Never called in this test."""
+        return None
+
+
 def _group_settings_config(config: Any, override: ModeOverride) -> Any:
     """Add one configured group and a [modes.settings] default to a test config."""
     return dataclasses.replace(
@@ -186,6 +205,41 @@ def test_dry_run_builds_but_does_not_store_or_post(tmp_config: Any, capsys: Any)
     out = capsys.readouterr().out
     assert "dry-run" in out
     assert "2026-01-02" in out  # the built material is previewed
+
+
+def test_dry_run_is_visible_to_the_mode_context(
+    tmp_config: Any, monkeypatch: Any
+) -> None:
+    """A mode that spends money (picture) can skip it when the runner is dry."""
+    mode = ContextMode()
+    monkeypatch.setattr(run_mode, "get_mode", lambda name: mode)
+
+    run_mode.run(
+        "context", tmp_config, dry_run=True, store=FakeStore(), poster=FakePoster()
+    )
+
+    assert mode.contexts[0].dry_run is True
+
+
+def test_a_live_run_marks_the_context_not_dry(tmp_config: Any, monkeypatch: Any) -> None:
+    """The default context tells every other mode it may do its real work."""
+    mode = ContextMode()
+    monkeypatch.setattr(run_mode, "get_mode", lambda name: mode)
+
+    run_mode.run("context", tmp_config, store=FakeStore(), poster=FakePoster())
+
+    assert mode.contexts[0].dry_run is False
+
+
+def test_dry_run_prints_the_answer_key(tmp_config: Any, monkeypatch: Any, capsys: Any) -> None:
+    """The picture done-when needs the scene prompt in the dry-run output."""
+    monkeypatch.setattr(run_mode, "get_mode", lambda name: ContextMode())
+
+    run_mode.run(
+        "context", tmp_config, dry_run=True, store=FakeStore(), poster=FakePoster()
+    )
+
+    assert "answer key: the key" in capsys.readouterr().out
 
 
 def test_dry_run_previews_each_part_of_a_series(
