@@ -20,7 +20,13 @@ from babciobot.bot import coaching, handlers
 from babciobot.bot.app import build_application, init_database, log_startup_state
 from babciobot.bot.logging_setup import configure_logging
 from babciobot.bot.status import check_database, collect_status
-from babciobot.coach.messages import coach_failed, no_open_talk, voice_busy, voice_too_long
+from babciobot.coach.messages import (
+    coach_failed,
+    no_open_talk,
+    pronunciation_coach,
+    voice_busy,
+    voice_too_long,
+)
 from babciobot.db import SCHEMA_VERSION, connect, schema_version
 from babciobot.db.learners import ensure_learner
 from babciobot.llm import LlmClientError
@@ -265,6 +271,7 @@ async def test_voice_note_is_transcribed_and_answered(configured_config, monkeyp
         "transcribe_voice",
         lambda config, ogg, wav: ("Opisuję obrazek.", numbers),
     )
+    monkeypatch.setattr(handlers, "pronunciation_hint", lambda config, wav, language: None)
 
     def fake_handle_dm(config, learner, chat_id, text, *, voice=None):
         seen.update(text=text, voice=voice)
@@ -279,6 +286,37 @@ async def test_voice_note_is_transcribed_and_answered(configured_config, monkeyp
 
     assert update.effective_message.replies == ["Poprawka: Opisuję zdjęcie."]
     assert seen == {"text": "Opisuję obrazek.", "voice": numbers}
+
+
+@pytest.mark.asyncio
+async def test_pronunciation_hint_is_a_separate_labeled_message(
+    configured_config, monkeypatch
+):
+    """The hint is not the coach's answer: it goes out afterwards, marked as the coach."""
+    numbers = SpeechNumbers(90.0, 1, 2, 20.0)
+    monkeypatch.setattr(
+        handlers,
+        "transcribe_voice",
+        lambda config, ogg, wav: ("Opisuję obrazek.", numbers),
+    )
+    monkeypatch.setattr(
+        handlers, "handle_dm", lambda *args, **kwargs: "Poprawka: Opisuję zdjęcie."
+    )
+    monkeypatch.setattr(
+        handlers,
+        "pronunciation_hint",
+        lambda config, wav, language: "Pracuj nad końcówką -ę.",
+    )
+    update = make_voice_update(chat_id=111111, chat_type=PRIVATE)
+
+    await handlers.voice_message(
+        update, make_context(configured_config, bot=FakeBot())
+    )
+
+    assert update.effective_message.replies == [
+        "Poprawka: Opisuję zdjęcie.",
+        pronunciation_coach("Pracuj nad końcówką -ę.", "uk"),
+    ]
 
 
 @pytest.mark.asyncio

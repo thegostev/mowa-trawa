@@ -125,6 +125,12 @@ timeout_seconds = 120
 lock_timeout_seconds = 120
 # Product limit: 3 minutes. Longer notes must be sent in parts.
 max_seconds = 180
+# Pronunciation hint (ADR 0004): one Gemini audio call per note, sent as a separate
+# "pronunciation coach" message after the coach's answer. Failure is silent: the answer
+# still goes. The key is GEMINI_API_KEY (env/.env) or the Keychain item gemini-api-key.
+hint_enabled = true
+hint_model = "gemini-3.8-flash"
+hint_timeout_seconds = 30
 
 [exam]
 # Optional telc exam date, strict ISO YYYY-MM-DD. Absent or empty means no countdown;

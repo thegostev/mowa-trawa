@@ -66,6 +66,13 @@ _VOICE_UNCLEAR: dict[str, str] = {
     "ru": "Не удалось разобрать это голосовое — попробуй ещё раз.",
 }
 
+_PRONUNCIATION_COACH: dict[str, str] = {
+    "uk": "🗣 Тренер вимови",
+    "pl": "🗣 Trener wymowy",
+    "en": "🗣 Pronunciation coach",
+    "ru": "🗣 Тренер произношения",
+}
+
 _COACH_FAILED: dict[str, str] = {
     "uk": "Зараз не можу відповісти — спробуй ще раз за хвилину.",
     "pl": "Teraz nie mogę odpowiedzieć — spróbuj jeszcze raz za chwilę.",
@@ -161,3 +168,10 @@ def voice_busy(coach_language: str = DEFAULT_COACH_LANGUAGE) -> str:
 def voice_unclear(coach_language: str = DEFAULT_COACH_LANGUAGE) -> str:
     """Return the line for a voice note that could not be transcribed."""
     return _line(_VOICE_UNCLEAR, coach_language)
+
+
+def pronunciation_coach(
+    hint: str, coach_language: str = DEFAULT_COACH_LANGUAGE
+) -> str:
+    """Return the separate message that marks the hint as the pronunciation coach."""
+    return f"{_line(_PRONUNCIATION_COACH, coach_language)}\n\n{hint}"
