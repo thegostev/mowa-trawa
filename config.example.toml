@@ -188,4 +188,6 @@ folder = "pictures"
 # [models] picture_scene.
 # scene_model = "deepseek-v4.1-flash"
 # One picture per window: a second trigger within N minutes exits 0 without posting.
-min_minutes_between_runs = 60
+# 0 = off: every run posts. Off since 2026-12-12 — a manual run must never be
+# silently skipped. Set minutes here to reintroduce the dedupe window.
+min_minutes_between_runs = 0

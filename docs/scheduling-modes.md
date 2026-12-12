@@ -47,11 +47,13 @@ schedule. The script is the stable command: it finds the repo, activates the ven
 - Mode name: `picture`
 - Script: `".../bin/run-mode" picture --group ania-piotr`
 - Suggested cadence: once a day, at a time the group will see it (e.g. 18:00).
-- One run = one generated picture + three telc questions + Work button. Gemini charges
-  roughly $0.04 per picture; the picture call is logged as `llm_calls` job `image`.
-- `min_minutes_between_runs = 60` in `[modes.picture]`: a second trigger inside the
-  window (a manual test plus the automation) exits 0 without building or posting. Set it
-  lower if you want to test twice in an hour.
+- One run = one picture from `[modes.picture] source` + three telc questions + Work
+  button. `source = "generated"` writes the scene prompt (LLM) and draws the picture —
+  Gemini charges roughly $0.04 per picture, logged as `llm_calls` job `image`;
+  `source = "folder"` posts a stored picture from `pictures/`, no LLM, no cost.
+- No dedupe by default (off live 2026-12-12): every run posts. To make a second trigger
+  inside a window (a manual test plus the automation) exit 0 without posting, set
+  `min_minutes_between_runs = <minutes>` in `[modes.picture]`.
 - `--dry-run` prints the scene prompt and questions without buying an image; the guard
   never blocks a dry run.
 
