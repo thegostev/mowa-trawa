@@ -1,180 +1,179 @@
-# mowa-trawa
+<div align="center">
 
-A Telegram coach bot that trains two learners for the telc Polish exam (Język polski
-B1·B2 Szkoła). LLM backend: Ollama Cloud. Images and the pronunciation hint: Gemini.
-Voice transcription: Superwhisper.
+# 🌿 mowa-trawa
 
-Product shape (PRD 0001, `docs/prd/0001-telc-training-marketplace.md`):
+**Your Polish exam coach, living in Telegram.**
 
-- A **group** is a shelf of training materials. Each **training plugin** (code word:
-  mode) trains one telc **task format** (`docs/prd/telc-areas.md`). Every post has a
-  **Work button** (Заряджай) that opens a private **coaching talk** about it.
-- **Voice first.** Learners answer by Telegram voice note (max 3 min) or text. The coach
-  gets the transcript, speech numbers and a pronunciation hint (ADR 0004).
-- **Bad Polish is the top risk.** `/zglos <reason>` in the DM stores a report in the
-  flagged set.
+<!-- Status -->
+![Status](https://img.shields.io/badge/status-alpha%20%C2%B7%20in%20daily%20use-orange)
+![Version](https://img.shields.io/badge/version-0.0.1-blue)
+![Last commit](https://img.shields.io/github/last-commit/thegostev/mowa-trawa?label=last%20commit)
+![License](https://img.shields.io/badge/license-MIT-green)
 
-Words used here are defined in `CONTEXT.md`. Agent rules: `AGENTS.md`.
+<!-- Quality -->
+![Tests](https://img.shields.io/badge/tests-pytest%20%C2%B7%20offline-0A9EDC?logo=pytest&logoColor=white)
+![Lint](https://img.shields.io/badge/lint-ruff-D7FF64?logo=ruff&logoColor=black)
+![Types](https://img.shields.io/badge/types-mypy%20checked-2A6DB2)
+![Gate](https://img.shields.io/badge/pre--commit-make%20check-success)
 
-## What works today
+<!-- Tech -->
+![Python](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
+![Telegram](https://img.shields.io/badge/python--telegram--bot-22.8-26A5E4?logo=telegram&logoColor=white)
+![Ollama](https://img.shields.io/badge/LLM-Ollama%20Cloud-000000?logo=ollama&logoColor=white)
+![Gemini](https://img.shields.io/badge/Gemini-images%20%2B%20audio-8E75B2?logo=googlegemini&logoColor=white)
+![SQLite](https://img.shields.io/badge/SQLite-WAL-003B57?logo=sqlite&logoColor=white)
+![macOS](https://img.shields.io/badge/runs%20on-macOS%20%C2%B7%20launchd-000000?logo=apple&logoColor=white)
+![Exam](https://img.shields.io/badge/telc-Polish%20B1%C2%B7B2-DC143C)
 
-| Area | State | Where |
+</div>
+
+---
+
+## 💡 What it is
+
+mowa-trawa posts short telc-style drills to your Telegram group, so you practise Polish a little every day without opening a textbook. Tap one button under any drill and an AI coach checks your text or voice answer, fixes your Polish and tells you how you sound - so you walk into the telc B1·B2 exam already used to its tasks.
+
+---
+
+## ⚙️ How it works
+
+```mermaid
+flowchart LR
+    S["⏰ Scheduler<br/>(Apple Shortcuts)"] -->|bin/run-mode| M["🧩 Training mode<br/>flashcards · picture · heartbeat"]
+    M -->|writes the drill| L["🧠 LLM<br/>Ollama Cloud"]
+    M -->|draws the scene| G["🎨 Gemini<br/>images"]
+    M --> P["💬 Group post<br/>+ Work button"]
+    P -->|learner taps| T["🔒 Private talk<br/>with the coach"]
+    T -->|🎙️ voice note| V["Superwhisper<br/>transcript + speech numbers"]
+    V --> H["🗣️ Gemini<br/>pronunciation hint"]
+    T -->|✍️ text| C["🧑‍🏫 Coach reply<br/>Ollama Cloud"]
+    V --> C
+    H --> C
+```
+
+**The daily loop**
+
+| Step | What happens |
+| --- | --- |
+| 1️⃣ **Drill lands** | A scheduler runs one mode. It builds one material, posts it to the group, and exits. |
+| 2️⃣ **Tap "Заряджай"** | The Work button opens a private DM talk about that exact drill. |
+| 3️⃣ **Answer** | Send text, or a voice note (up to 3 min). Voice goes through Superwhisper and gets speech numbers. |
+| 4️⃣ **Get coached** | The coach corrects your Polish in your own language (Ukrainian by default) and adds a pronunciation tip. |
+| 🚩 **Report bad Polish** | `/zglos <reason>` in the DM flags a wrong correction. No LLM call. |
+
+**Training modes**
+
+| Mode | telc task | State |
 | --- | --- | --- |
-| Three-sentence flashcards (language criteria) | live | `babciobot/modes/flashcards/` |
-| Picture (oral 1): generated scene + telc questions | live | `babciobot/modes/picture/` |
-| Heartbeat: weekly "alive" post (materials in 7 days, last post) | live | `babciobot/modes/heartbeat/` |
-| Work button opens / reopens a talk; coach replies with the material in context | live | `materials/opening.py`, `coach/`, `bot/coaching.py` |
-| Voice answers: Superwhisper transcript, speech numbers, Gemini hint | live | `babciobot/speech/`, `bot/handlers.py` |
-| `/zglos <reason>` into `error_reports` | live | `db/error_reports.py` |
-| Group key on every material (`[groups.<slug>]`, `--group`) | live | `config.py`, `cli/run_mode.py` |
-| Presentation (oral 2) | next - LAG-1178 grilling | - |
-| `/dalej`, `/koniec`, `/pomoc`, free chat, ask on return | planned - LAG-1195, LAG-1196 | - |
-| Streak in the heartbeat | planned - LAG-1209 | - |
-| Discussion (oral 3) | planned - LAG-1202 | - |
+| 🃏 Flashcards - Ukrainian shown, Polish under spoilers | language elements | ✅ live |
+| 🖼️ Picture - a scene plus three speaking questions | oral 1 | ✅ live |
+| 💓 Heartbeat - weekly "still alive" report | - | ✅ live |
+| 🎤 Presentation | oral 2 | 🔜 next |
+| 🗨️ Discussion | oral 3 | 📋 planned |
 
-Roadmap and priorities: Linear project P-LAG-3 (team Lag).
+Under the hood: the bot uses long-polling, so there is no public IP, no webhook and no open port. All data stays in one local SQLite file.
 
-## Config, secrets and data
+---
 
-| What | Where | In git |
+## 📋 Prerequisites
+
+| What | Why you need it | Cost |
 | --- | --- | --- |
-| Settings template (fake values) | `config.example.toml` | yes |
-| Real settings: names, chat ids, models, groups | `config.toml` | no (gitignored) |
-| Bot token, Ollama key | `.env` at `[secrets] env_path` (default `~/Projects/babciobot/.env`, chmod 600) | no |
-| Gemini key | macOS Keychain item `gemini-api-key` (env/.env first, Keychain second) | no |
-| SQLite database | `[storage] db_path` (default `~/Projects/babciobot/data/babciobot.db`) | no |
-| Logs | `[logs] dir` (default `logs/`, gitignored) | no |
+| 🍎 **Mac** (Apple Silicon, always on - e.g. a Mac mini) | Runs the bot, Superwhisper, Keychain and launchd | your hardware |
+| 🐍 **Python 3.12** via [Homebrew](https://brew.sh) | The bot itself (`brew install python@3.12`) | 🆓 free |
+| 🎞️ **ffmpeg** | Converts Telegram voice notes to WAV (`brew install ffmpeg`) | 🆓 free |
+| 🤖 **Telegram bot token** from [@BotFather](https://t.me/BotFather) + a group | Where drills and talks happen | 🆓 free |
+| 🧠 **[Ollama Cloud](https://ollama.com/pricing) API key** | Writes drills, checks them, runs the coach | 💳 paid, per token (Pro $20/mo incl. usage). Check the pricing page - the free allowance has changed in 2026 |
+| 🎨 **[Gemini API](https://ai.google.dev/pricing) key** | Picture scenes + pronunciation hint | 💳 paid for images (~$0.04-0.07 per picture). The hint runs on a Flash model with a free tier. Use `source = "folder"` to skip image costs |
+| 🎙️ **[Superwhisper](https://superwhisper.com) Pro** | Transcribes voice answers (cloud model, file transcription) | 💳 paid - $8.49/mo, $84.99/yr or $249.99 lifetime. The free plan has no cloud models or file transcription |
 
-The DB lives outside the synced vault: WAL files change on every write and a notes sync
-can corrupt them. The repo sits in a synced vault, so every committed file counts as
-public: fake learners only (Ania, Piotr).
+> 💡 **Cheapest start:** text-only answers + picture mode with `source = "folder"` → you only pay for Ollama Cloud.
 
-## Repo layout
+---
 
-```
-babciobot/
-  config.py      TOML -> frozen dataclasses; secret lookup (.env, Keychain)
-  logmask.py     masks tokens in logs
-  golden.py      golden set loader (verified Polish corrections)
-  bot/           long-polling app; handlers for /start, /status, /zglos, text, voice
-  coach/         persona, exam countdown, talk idle rule, coach.reply()
-  materials/     training material + coaching talk: dataclasses, repository, opening
-  modes/         Mode contract + registry; flashcards/, picture/, heartbeat/, template/
-  delivery/      send text / photo / spoiler series / Work button to the group
-  speech/        Superwhisper transcriber, ffmpeg, speech numbers, pronunciation hint
-  images/        ImageProvider protocol + Gemini
-  llm/           LLM client (Ollama Cloud), llm_calls log, response schemas
-  db/            schema, migrations, learners, messages, error_reports
-  cli/           run_mode.py (mode runner), live.py, set_secret.py
-prompts/         coach and mode prompts (never strings in code)
-scripts/         run_bot.py, render_launchd_plist.py, correct.py (production
-                 correction prompt + CLI), benchmark/ (model benchmark), spike/voice_smoke.py
-bin/             run-mode, set-secret (wrappers that find the repo and the venv)
-packaging/       launchd plist template
-data/            golden/ (committed), benchmark/ output, telc/
-docs/            prd/, adr/, plugins/idea-bank.md, core-schema, llm-calls-schema,
-                 launchd-service, scheduling-modes, superwhisper-mowa-mode
-tests/unit/      offline tests: no network, no token, Telegram and LLM faked
-```
+## 🚀 Set it up on your machine
 
-Import rule (one direction, enforced by `tests/unit/test_layers.py`): see `AGENTS.md`.
-
-## Setup
+**1. Clone and install**
 
 ```bash
-make setup                      # .venv with Python 3.12, pip install -e ".[dev]", git hooks
-cp config.example.toml config.toml        # then put in real chat ids, names, models
-mkdir -p ~/Projects/babciobot && cp .env.example ~/Projects/babciobot/.env
-chmod 600 ~/Projects/babciobot/.env       # OLLAMA_API_KEY, TELEGRAM_BOT_TOKEN
-bin/set-secret TELEGRAM_BOT_TOKEN         # safe way to add or rotate one secret
+git clone https://github.com/thegostev/mowa-trawa.git
+cd mowa-trawa
+make setup        # .venv with Python 3.12, dev deps, git hooks
 ```
 
-## Run
+**2. Create your config**
 
 ```bash
-.venv/bin/python scripts/run_bot.py --check   # config + token + DB check, prints /status
-.venv/bin/python scripts/run_bot.py           # long-polling until Ctrl-C
+cp config.example.toml config.toml   # gitignored - real names, chat ids, models go here
 ```
 
-In production the bot runs as a launchd LaunchAgent on the Mac mini: start at login,
-restart after a crash. Install, restart, token rotation and logs:
-`docs/launchd-service.md`. Telegram allows one poller per token, so never run a hand
-copy next to the service.
+Every option is explained inline in [`config.example.toml`](config.example.toml).
 
-Transport is long-polling (`getUpdates`): no public IP, no webhook, no inbound port.
-
-## Mode runs
-
-Modes never schedule themselves (ADR 0001). An outside scheduler (Apple Shortcuts today)
-runs one command per schedule; one run makes one material, posts it, exits.
+**3. Add secrets** (kept outside the repo, `chmod 600`)
 
 ```bash
-bin/run-mode flashcards --group ania-piotr            # real run
-bin/run-mode flashcards --group ania-piotr --dry-run  # builds and prints; stores and sends nothing
-bin/run-mode picture --group ania-piotr
-bin/run-mode heartbeat --group ania-piotr             # weekly; stores no material
+mkdir -p ~/Projects/babciobot
+cp .env.example ~/Projects/babciobot/.env
+chmod 600 ~/Projects/babciobot/.env
+bin/set-secret TELEGRAM_BOT_TOKEN    # input is hidden
+bin/set-secret OLLAMA_API_KEY
+
+# Gemini key goes to the macOS Keychain
+security add-generic-password -s gemini-api-key -a "$USER" -w
 ```
 
-- `--group` may be left out when `config.toml` has one group. A config without
-  `[groups.<slug>]` resolves to a legacy `main` group from `[chats] group`.
-- Exit codes: **0** = ran, or the mode is `enabled = false`; **1** = failure (logged and,
-  where possible, a short line posted to the group).
-- `min_minutes_between_runs` in `[modes.<name>]` makes a second trigger inside the window
-  exit 0 without posting. `--dry-run` is never blocked.
-- `--dry-run` still runs `build`, so real modes make their LLM calls (picture skips the
-  paid image).
+**4. Capture chat ids**
 
-Shortcut setup per mode: `docs/scheduling-modes.md`.
-
-## In Telegram
-
-- **Group**: privacy mode is on, so the bot sees only commands, @mentions and replies
-  to it. Posts carry the Work button. `/status@<bot>` checks it is alive.
-- **DM**: tap the Work button → a talk opens on that material (ADR 0003). Text or voice
-  goes to the open talk; `on_reply` of the mode first, then `coach.reply()` (ADR 0002).
-  A talk closes lazily after `[coach] talk_idle_minutes` (60). With no open talk the bot
-  points to the Work button (free chat is planned).
-- `/status` - uptime, chat ids, DB check, models, log path.
-- `/zglos <reason>` - report wrong Polish, any time; no LLM call.
-- Unknown chats are ignored once `[chats]` holds real ids. With every id at `0` the bot
-  runs in bootstrap mode and answers anywhere, so the ids can be read off `/status`.
-
-## Test
+While every id in `[chats]` is `0`, the bot runs in bootstrap mode and answers anywhere:
 
 ```bash
-make check      # ruff + mypy + offline tests: the gate before every commit
-make test       # offline tests only
-make live       # tests marked live: need OLLAMA_API_KEY + network
+.venv/bin/python scripts/run_bot.py
 ```
 
-Model choice and drift check: `scripts/benchmark/README.md` (golden set + telc rubric).
-Re-run it when the coach prompt or a model changes.
+Add the bot to your group, send `/status` in the group and in each learner's DM, copy the ids into `config.toml`, then restart. From now on the bot serves only those chats.
 
-## Config knobs (`config.toml`)
+**5. Set up voice** *(optional)*
 
-| Section | Keys | What they do |
+Create a Superwhisper mode named **Mowa**: Polish, Scribe (Cloud), AI processing off. Full checklist: [`docs/superwhisper-mowa-mode.md`](docs/superwhisper-mowa-mode.md).
+
+**6. Check and try a drill**
+
+```bash
+.venv/bin/python scripts/run_bot.py --check            # config + token + DB
+bin/run-mode flashcards --group <slug> --dry-run       # builds and prints, sends nothing
+bin/run-mode flashcards --group <slug>                 # real post
+```
+
+**7. Run it 24/7**
+
+| Task | How | Guide |
 | --- | --- | --- |
-| `[llm]` | `base_url`, `timeout_seconds`, `max_retries`, `retry_backoff_seconds` | OpenAI-compatible endpoint and the one retry policy |
-| `[secrets]` | `env_path` | Where `.env` is read from |
-| `[storage]` | `db_path` | SQLite file, outside the vault |
-| `[models]` | `default`, `correction`, `grading`, `flashcards_generate`, `flashcards_check`, `picture_scene` | Model per LLM job; flashcards writer and checker must differ |
-| `[telegram]` | `token_env_var`, `bot_username`, `poll_interval_seconds`, `poll_timeout_seconds`, `drop_pending_updates` | Long-polling and @mention detection |
-| `[chats]` | `group`, `ania`, `piotr` | Chat ids; `0` = not captured (bootstrap mode) |
-| `[learners.<slug>]` | `display_name`, `coach_language` | How the coach addresses and speaks to each learner (default `uk`) |
-| `[groups.<slug>]` | `chat_id`, `[groups.<slug>.modes.<name>]` | One group and its plugin overrides over `[modes.<name>]` |
-| `[coach]` | `talk_idle_minutes` | Lazy talk close |
-| `[exam]` | `date` | Exam day for the coach's countdown |
-| `[images]` | `provider`, `model`, `timeout_seconds` | Picture generation (Gemini) |
-| `[speech]` | `backend`, `mode_key`, `restore_mode_key`, `recordings_dir`, `modes_dir`, `lock_path`, `timeout_seconds`, `lock_timeout_seconds`, `max_seconds`, `hint_enabled`, `hint_model`, `hint_timeout_seconds` | Voice pipeline (ADR 0004, `docs/superwhisper-mowa-mode.md`) |
-| `[logs]` | `dir`, `level`, `max_bytes`, `backup_count` | Rotating log file |
-| `[modes.<name>]` | `enabled`, `min_minutes_between_runs`, plus mode keys (`count`, `min_words`, `max_words` for flashcards) | Switch a mode on/off and tune it |
+| Keep the bot alive (start at login, restart on crash) | launchd LaunchAgent | [`docs/launchd-service.md`](docs/launchd-service.md) |
+| Post drills on a schedule | one Apple Shortcut per mode | [`docs/scheduling-modes.md`](docs/scheduling-modes.md) |
+| Back up the database daily | `make backup` + launchd job | `make backup-plist` |
+| Run from a clean clone outside a synced folder | `bin/install-deploy-clone --dry-run` | script header |
 
-There is deliberately no word-count knob for the telc writing task: telc publishes none.
+> ⚠️ Telegram allows one poller per token. Never run a manual copy next to the service.
 
-## Decisions
+---
 
-- ADR 0001 - modes run from an outside scheduler
-- ADR 0002 - the coach owns every LLM answer in a talk
-- ADR 0003 - talk routing: sticky, one open talk, lazy idle close
-- ADR 0004 - voice answers: Superwhisper, speech numbers, Gemini hint
-- PRD 0001 - the group is a marketplace of telc training plugins
+## 🧪 Develop
+
+```bash
+make check    # ruff + mypy + offline tests - the gate before every commit
+make live     # tests that call Ollama Cloud (needs a key + network)
+```
+
+| Read next | For |
+| --- | --- |
+| [`CONTEXT.md`](CONTEXT.md) | the words this project uses |
+| [`AGENTS.md`](AGENTS.md) | code layout and import rules |
+| [`docs/adr/`](docs/adr) · [`docs/prd/`](docs/prd) | decisions and product shape |
+
+---
+
+<div align="center">
+
+MIT © thegostev · Made for learners who'd rather talk than memorise 🇵🇱
+
+</div>
