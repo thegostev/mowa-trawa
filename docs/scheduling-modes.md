@@ -72,7 +72,7 @@ schedule. The script is the stable command: it finds the repo, activates the ven
 ```bash
 bin/run-mode picture --group ania-piotr --dry-run
 bin/run-mode flashcards --group ania-piotr --dry-run
-tail -f logs/babciobot.log      # every run writes timestamped lines here
+tail -f logs/run-mode.log       # every run writes timestamped lines here (LAG-1222)
 ```
 
 A failed run exits 1 and posts one short failure line to the group, so a broken schedule

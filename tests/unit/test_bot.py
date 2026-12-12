@@ -528,7 +528,8 @@ def test_status_report_fields(configured_config):
     assert {c.name for c in report.chats} == {"group", "ania", "piotr"}
     assert report.db_ok is False  # the temp db does not exist yet
     assert "missing" in report.db_detail
-    assert report.log_path.name == "babciobot.log"
+    assert report.log_path.name == "bot.log"
+    assert report.run_mode_log_path.name == "run-mode.log"
 
 
 def test_status_reports_a_reachable_database(tmp_path):
@@ -633,12 +634,109 @@ def test_log_startup_state_is_quiet_when_configured(configured_config, caplog):
 
 def test_configure_logging_creates_a_rotating_file(tmp_config):
     path = configure_logging(tmp_config, console=False)
-    assert path == tmp_config.logs.dir / "babciobot.log"
+    assert path == tmp_config.logs.dir / "bot.log"
     assert path.parent.is_dir()
     # Idempotent: a second call must not double every log line.
     before = len(__import__("logging").getLogger().handlers)
     configure_logging(tmp_config, console=False)
     assert len(__import__("logging").getLogger().handlers) == before
+
+
+class _FakeStderr:
+    """Minimal stderr stand-in with a settable ``isatty()`` answer."""
+
+    def __init__(self) -> None:
+        self.tty = False
+
+    def isatty(self) -> bool:
+        return self.tty
+
+    def write(self, s: str) -> int:
+        return len(s)
+
+    def flush(self) -> None:
+        return None
+
+
+def _stderr_handlers() -> list[Any]:
+    """Return configure_logging's stderr handlers.
+
+    Only this project's stream handlers carry the MaskingFormatter; pytest's own
+    capture handler does not, and it appears and disappears per test phase.
+    """
+    import logging
+    from logging.handlers import RotatingFileHandler
+
+    from babciobot.logmask import MaskingFormatter
+
+    return [
+        h
+        for h in logging.getLogger().handlers
+        if isinstance(h, logging.StreamHandler)
+        and not isinstance(h, RotatingFileHandler)
+        and isinstance(h.formatter, MaskingFormatter)
+    ]
+
+
+@pytest.fixture
+def fresh_stderr_handlers():
+    """Strip this project's stderr handlers from the root logger.
+
+    They are process-global, so earlier tests' leftovers would leak into these
+    assertions; ``Logger.removeHandler`` is silent about absent handlers.
+    """
+    import logging
+
+    from babciobot.bot import logging_setup
+
+    root = logging.getLogger()
+    tags = {logging_setup._STREAM_TAG}
+
+    def sweep() -> None:
+        for handler in list(root.handlers):
+            if getattr(handler, "name", None) in tags:
+                root.removeHandler(handler)
+                handler.close()
+
+    sweep()
+    yield
+    sweep()
+
+
+def test_stderr_handler_is_warning_only_without_a_tty(tmp_config, monkeypatch, fresh_stderr_handlers):
+    """LAG-1222: under launchd (no TTY) stderr carries WARNING and up only.
+
+    The file log stays the full copy; ``launchd.err.log`` keeps startup errors and
+    tracebacks instead of mirroring every INFO line.
+    """
+    import logging
+
+    fake = _FakeStderr()
+    fake.tty = False
+    monkeypatch.setattr("sys.stderr", fake)
+    configure_logging(tmp_config, console=True)
+    errs = _stderr_handlers()
+    assert len(errs) == 1
+    assert errs[0].level == logging.WARNING
+
+
+def test_stderr_handler_takes_the_full_level_on_a_tty(tmp_config, monkeypatch, fresh_stderr_handlers):
+    """LAG-1222: a hand-run in a terminal still shows every line (no extra level)."""
+    import logging
+
+    fake = _FakeStderr()
+    fake.tty = True
+    monkeypatch.setattr("sys.stderr", fake)
+    configure_logging(tmp_config, console=True)
+    errs = _stderr_handlers()
+    assert len(errs) == 1
+    assert errs[0].level == logging.NOTSET
+
+
+def test_console_false_leaves_stderr_without_a_handler(tmp_config, fresh_stderr_handlers):
+    """``--quiet`` means the file only: no stderr handler is attached at all."""
+    configure_logging(tmp_config, console=False)
+    assert _stderr_handlers() == []
 
 
 # ------------------------------------------------------- private-chat coaching loop

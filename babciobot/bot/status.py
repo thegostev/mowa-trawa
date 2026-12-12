@@ -43,6 +43,7 @@ class StatusReport:
     db_detail: str
     models: dict[str, str]
     log_path: Path
+    run_mode_log_path: Path
 
     def as_text(self, current_chat_id: int | None = None) -> str:
         """Render the report as the plain-text message the bot sends.
@@ -91,7 +92,9 @@ class StatusReport:
         else:
             models = ", ".join(f"{job}={model}" for job, model in sorted(self.models.items()))
             lines.append(f"models: {models or '(none configured)'}")
-            lines.append(f"logs: {self.log_path}")
+            lines.append(
+                f"logs: {self.log_path} (bot)\n  run-mode: {self.run_mode_log_path} (mode runs)"
+            )
         return "\n".join(lines)
 
 
@@ -202,7 +205,8 @@ def collect_status(
         db_ok=db_ok,
         db_detail=db_detail,
         models=dict(config.models),
-        log_path=config.logs.dir / "babciobot.log",
+        log_path=config.logs.dir / "bot.log",
+        run_mode_log_path=config.logs.dir / "run-mode.log",
     )
 
 

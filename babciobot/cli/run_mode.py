@@ -50,9 +50,12 @@ from babciobot.modes.base import (
 
 LOG = logging.getLogger("babciobot.mode_run")
 
-# The bot's rotating file, on purpose: one `tail -f logs/babciobot.log` shows both.
-# Same name/format as babciobot.bot.logging_setup (cli may not import bot: layer rule).
-LOG_FILENAME = "babciobot.log"
+# One log file per process type (LAG-1222): a mode run writes run-mode.log, the
+# long-running bot writes bot.log. RotatingFileHandler is not safe across processes —
+# at rotation, lines can go to the old file or get lost — so the processes stopped
+# sharing one file. cli may not import bot (layer rule), so the name and format sit
+# on both sides of the boundary.
+LOG_FILENAME = "run-mode.log"
 _HANDLER_TAG = "babciobot-mode-file"
 
 #: A group notice points at the log; it never forwards a provider's raw error body.
