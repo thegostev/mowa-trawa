@@ -59,3 +59,29 @@ def test_format_age_boundaries(delta: timedelta, expected: str) -> None:
     """The age helper reads naturally at minute, hour and day scale."""
     text = render_report(_snapshot(last_posted_at=FROZEN_NOW - delta))
     assert expected in text
+
+
+# --- the streak block (LAG-1209) ----------------------------------------------------
+
+
+def test_report_lists_each_learners_streak() -> None:
+    """The group sees every learner's run, in config order with display names."""
+    text = render_report(
+        _snapshot(streaks=(LearnerStreak("Ania", 3), LearnerStreak("Piotr", 0)))
+    )
+    assert "Streaks:" in text
+    assert "- Ania: 3 days in a row." in text
+    assert "- Piotr: 0 days in a row." in text
+
+
+def test_report_says_day_once_for_a_one_day_streak() -> None:
+    """A one-day run reads as a day, not a days."""
+    text = render_report(_snapshot(streaks=(LearnerStreak("Ania", 1),)))
+    assert "- Ania: 1 day in a row." in text
+
+
+def test_report_without_learners_says_so() -> None:
+    """A config with no learners renders one line instead of an empty block."""
+    text = render_report(_snapshot())
+    assert "Streaks: no learners configured." in text
+    assert "- " not in text
