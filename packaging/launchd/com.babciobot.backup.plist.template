@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Daily SQLite backup of the live babciobot DB (LAG-1221).
+  Render with `make backup-plist` (scripts/render_backup_plist.py); never edit the
+  installed copy by hand. No secrets here: the DB path comes from config.toml.
+  Add the offsite-dir flag (see docs/launchd-service.md) once the off-machine target is chosen.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.babciobot.backup</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>__REPO_ROOT__/.venv/bin/python</string>
+        <string>__REPO_ROOT__/scripts/backup_db.py</string>
+        <string>--config</string>
+        <string>__REPO_ROOT__/config.toml</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>__REPO_ROOT__</string>
+
+    <!-- 04:10 local time, every day. A Mac that is asleep at 04:10 runs the job on wake. -->
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>4</integer>
+        <key>Minute</key>
+        <integer>10</integer>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>__REPO_ROOT__/logs/backup.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>__REPO_ROOT__/logs/backup.err.log</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+        <key>PYTHONUNBUFFERED</key>
+        <string>1</string>
+    </dict>
+</dict>
+</plist>

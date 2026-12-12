@@ -101,6 +101,32 @@ own view of the job:
 log show --predicate 'eventMessage CONTAINS "com.babciobot.bot"' --last 10m
 ```
 
+## Daily DB backup (LAG-1221)
+
+`scripts/backup_db.py` copies the live DB (`[storage] db_path`) with SQLite's online backup
+API, checks the copy with `PRAGMA integrity_check`, and keeps the newest 14 files in
+`~/Projects/babciobot/backups/`. The `com.babciobot.backup` job runs it daily at 04:10.
+
+One-time install (Alex):
+
+```bash
+make backup                       # one backup now; check the printed path
+make backup-plist > ~/Library/LaunchAgents/com.babciobot.backup.plist
+plutil -lint ~/Library/LaunchAgents/com.babciobot.backup.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.babciobot.backup.plist
+launchctl kickstart gui/$(id -u)/com.babciobot.backup   # test run; see logs/backup.out.log
+```
+
+Off-machine copy: add `--offsite-dir <path>` (Time Machine disk or a cloud folder, never the
+Obsidian vault) to the plist's `ProgramArguments` and re-bootstrap.
+
+Restore:
+
+1. `launchctl bootout gui/$(id -u)/com.babciobot.bot` (stop the bot).
+2. `cp ~/Projects/babciobot/backups/<file>.db ~/Projects/babciobot/data/babciobot.db` and
+   delete the old `babciobot.db-wal` and `babciobot.db-shm` next to it.
+3. `launchctl bootstrap ...` the bot again, then `/status` in the group.
+
 ## Boot and crash behaviour
 
 - `RunAtLoad` starts the job when it is bootstrapped and whenever the user logs in.
