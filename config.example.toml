@@ -23,18 +23,29 @@ env_path = "~/Projects/babciobot/.env"
 db_path = "~/Projects/babciobot/data/babciobot.db"
 
 [models]
-# Per-job model choice — the correctness escape hatch. T-08 re-benchmarks these.
-# Ids verified against the live /v1/models endpoint (FYR-187 step 0). The T-04 website
-# tags like "glm-5.2:cloud" do NOT resolve on the OpenAI-compatible endpoint; use the ids
-# /v1/models actually returns.
+# Per-job model choice — the correctness escape hatch. Ids checked against the live
+# /v1/models endpoint on 2026-12-11 (LAG-319 run, decision in LAG-535) and re-checked
+# 2026-12-12; deepseek-v4-flash:preview retired that day and the calls failed until the
+# table was fixed. The T-04 website tags like "glm-5.2:cloud" do NOT resolve on the
+# OpenAI-compatible endpoint; use the ids /v1/models actually returns.
 # `default` is the fallback for any job with no explicit entry below.
 default    = "deepseek-v4.1-flash"
-correction = "deepseek-v4.1-flash"  # efficient flash variant; good latency for per-message fixes
-grading    = "glm-5.3-flash"  # chosen 11 Dec; T-08 (FYR-172) re-benchmarks and may swap
+correction = "deepseek-v4.1-flash"
+grading    = "deepseek-v4.1-flash"  # LAG-535 decision 2026-12-11 (adherence evidence only; step 5 tracks overscoring)
 # Flashcards: the writer drafts Polish, the checker must be a DIFFERENT model (LAG-1174).
 flashcards_generate = "deepseek-v4.1-flash"  # LAG-535 benchmark pick
-flashcards_check    = "glm-5.3-flash"
+flashcards_check    = "glm-5.3-flash"  # served per /v1/models, verified 2026-12-12
 picture_scene       = "deepseek-v4.1-flash"  # LAG-1177 scene prompt writer
+
+[models.fallback]
+# Used once when the primary fails — transport error, model gone (404), or bad JSON after
+# the primary's retries (LAG-1199). The fallback is never retried: when it fails too, the
+# primary's error surfaces so the config line to fix is named. One id per job (or a job
+# missing) behaves like [models]: `default` covers jobs with no explicit line. Every id
+# here is checked at start-up and in /status together with the primaries (llm/models.py).
+default    = "gemma4:31b"
+correction = "gemma4:31b"
+grading    = "gemma4:31b"
 
 [telegram]
 # Long-polling (getUpdates) — no public IP, no webhook, no inbound firewall hole.

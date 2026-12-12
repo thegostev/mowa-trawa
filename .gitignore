@@ -21,8 +21,15 @@ __pycache__/
 #
 # Inside /data/ everything is runtime except data/golden/: the verified golden set is a
 # source artefact (FYR-193), read by the T-08 benchmark and by the monthly drift check.
+# /data/telc/ holds LAG-1199's fictional rating set: the six synthetic e-mails and the
+# human rating sheet. Both are fictional (no learner data), so they are tracked; the
+# merged scores land in the JSONL once Alex fills the sheet.
 /data/*
 !/data/golden/
+!/data/telc/
+/data/telc/*
+!/data/telc/writing_samples.jsonl
+!/data/telc/rating-sheet.md
 /logs/
 *.db
 *.db-journal
