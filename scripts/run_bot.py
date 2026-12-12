@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from telegram.error import InvalidToken, NetworkError
 
-from babciobot.bot.app import init_database, log_startup_state, run
+from babciobot.bot.app import init_database, log_models, log_startup_state, run
 from babciobot.bot.logging_setup import configure_logging
 from babciobot.bot.status import collect_status
 from babciobot.bot.token_check import verify_token
@@ -54,6 +54,7 @@ def main() -> int:
             configure_logging(config, console=not args.quiet)
             init_database(config)
             log_startup_state(config)
+            log_models(config)  # a retired model is loud here, not on the first DM
             token = get_bot_token(config)  # raises with instructions if the token is missing
             # A token in .env proves nothing: ask Telegram, so a revoked one fails here.
             username = verify_token(token, env_var=config.telegram.token_env_var)
