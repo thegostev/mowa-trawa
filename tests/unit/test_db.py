@@ -17,7 +17,16 @@ from babciobot.db.migrations import MIGRATIONS
 from babciobot.db.schema import CREATE_LLM_CALLS_SQL, utc_now_iso
 from babciobot.llm.logging import LlmCallsLog
 
-CORE_TABLES = {"learners", "materials", "talks", "error_reports", "messages", "llm_calls", "config"}
+CORE_TABLES = {
+    "learners",
+    "materials",
+    "talks",
+    "error_reports",
+    "streak_days",
+    "messages",
+    "llm_calls",
+    "config",
+}
 PEDAGOGY_TABLES = {"cards", "card_reviews", "decks", "reviews", "leitner_boxes"}
 
 

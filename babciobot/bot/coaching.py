@@ -26,6 +26,7 @@ from babciobot.materials import MaterialsRepository
 from babciobot.modes import get_mode  # importing the package registers the shipped modes
 from babciobot.modes.base import Mode, UnknownModeError
 from babciobot.speech.models import SpeechNumbers
+from babciobot.streaks import record_finished_item
 
 log = logging.getLogger(__name__)
 
@@ -74,6 +75,25 @@ def _voice_brief(voice: SpeechNumbers) -> str:
         f"{voice.coach_note()}. Give feedback on content, pace and fluency; "
         "do not score pronunciation."
     )
+
+
+def _record_finished_day(
+    conn: sqlite3.Connection, *, learner_id: int, moment: datetime
+) -> None:
+    """Store today's finished item for the streak; never fail the turn over it.
+
+    A streak is a nice number, and the learner's answer matters more: a database problem
+    here is logged and the reply still goes out.
+    """
+    try:
+        record_finished_item(conn, learner_id=learner_id, moment=moment)
+    except sqlite3.Error as exc:
+        log.warning(
+            "could not record the finished day learner_id=%s: %s: %s",
+            learner_id,
+            type(exc).__name__,
+            exc,
+        )
 
 
 def handle_dm(
@@ -130,6 +150,11 @@ def handle_dm(
             log.error("talk_id=%s points at missing material_id=%s", talk.id, talk.material_id)
             return no_open_talk(learner.coach_language)
         repo.touch_talk(talk.id, now_iso=now_iso)
+        # The learner wrote in an open talk about a material, so her item for the day is
+        # finished (LAG-1209) — a drill, or any talk turn on the material. It is recorded
+        # before the answer: a model outage must not cost her the day she did the work.
+        # The table takes one row per UTC day, so this is a no-op after the first message.
+        _record_finished_day(conn, learner_id=stored_learner.id, moment=now)
 
         mode = mode_for(material.mode)
         if mode is not None:

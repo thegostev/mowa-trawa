@@ -35,9 +35,24 @@ _V4_TO_V5: tuple[str, ...] = (
     "ALTER TABLE materials ADD COLUMN group_slug TEXT NOT NULL DEFAULT '';",
 )
 
+# v5 -> v6: the daily streak, one row per learner per finished day (LAG-1209). Additive:
+# nothing is backfilled, because a turn before this version was never counted as a drill.
+_V5_TO_V6: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS streak_days (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        learner_id INTEGER NOT NULL REFERENCES learners(id) ON DELETE CASCADE,
+        day TEXT NOT NULL CHECK (day = date(day) AND date(day) IS NOT NULL),
+        created_at TEXT NOT NULL,
+        UNIQUE (learner_id, day)
+    );
+    """,
+)
+
 MIGRATIONS: dict[int, tuple[str, ...]] = {
     3: _V3_TO_V4,
     4: _V4_TO_V5,
+    5: _V5_TO_V6,
 }
 
 

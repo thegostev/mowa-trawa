@@ -1,7 +1,7 @@
 # Core SQLite schema
 
 The bot's database is created by `babciobot/db/schema.py` via `init_db(path)`. It holds
-seven tables and nothing else:
+eight tables and nothing else:
 
 | Table | What it is |
 | --- | --- |
@@ -9,6 +9,7 @@ seven tables and nothing else:
 | `materials` | One delivered training item per mode run |
 | `talks` | One learner discussing one material in a private chat |
 | `error_reports` | The flagged set: learner reports of wrong Polish |
+| `streak_days` | One learner per UTC day with a finished item (the streak) |
 | `messages` | Append-only event log of Telegram traffic |
 | `llm_calls` | Every LLM call attempt (folded in from FYR-187) |
 | `config` | Runtime key/value state that outlives a restart |
@@ -32,8 +33,8 @@ the convention `babciobot/llm/logging.py` established.
 
 ## Schema versioning: `PRAGMA user_version` + ordered migrations
 
-The version is stamped in `PRAGMA user_version` (currently `5` — `materials` gained its
-group key for LAG-1201). `init_db` **refuses a database stamped higher** than the code knows,
+The version is stamped in `PRAGMA user_version` (currently `6` — `streak_days` arrived with
+the daily streak for LAG-1209). `init_db` **refuses a database stamped higher** than the code knows,
 because continuing would corrupt what newer code wrote. A **lower** stamp is upgraded by
 `babciobot/db/migrations.py`: `MIGRATIONS[n]` holds the statements from version `n` to
 `n + 1`, and `init_db` runs every step above the stamped version, the normal DDL and the
@@ -50,8 +51,9 @@ A lower stamp with **no path** (a missing step) is refused, because
   (`tests/unit/fixtures/schema_v3.sql`) plus every step, and one fresh DB from `schema.py`,
   then compares columns, indexes and foreign keys table by table. Editing a table in
   `schema.py` without a step fails it. Never edit the v3 snapshot.
-- Steps that exist: `3 -> 4` (create `error_reports` and its two indexes; additive) and
-  `4 -> 5` (add `materials.group_slug`, defaulting old rows to `''`; additive).
+- Steps that exist: `3 -> 4` (create `error_reports` and its two indexes; additive),
+  `4 -> 5` (add `materials.group_slug`, defaulting old rows to `''`; additive) and
+  `5 -> 6` (create `streak_days`; additive, nothing is backfilled).
 - The forward guard stays: a stale copy of the bot (an old launchd job that did not get
   restarted) refuses to write to a database a newer version created.
 
@@ -158,6 +160,31 @@ PRD 0001 decision 8). It is the mirror of the golden set — bad examples, kept 
 training. Learner mistakes never go here. A report is not tied to a message; it keeps the
 learner's open talk and that talk's material when there is one, and both links are
 nullable. Written by `babciobot/db/error_reports.py`.
+
+## `streak_days`
+
+```sql
+CREATE TABLE IF NOT EXISTS streak_days (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    learner_id INTEGER NOT NULL REFERENCES learners(id) ON DELETE CASCADE,
+    day TEXT NOT NULL CHECK (day = date(day) AND date(day) IS NOT NULL),
+    created_at TEXT NOT NULL,           -- ISO8601 UTC
+    UNIQUE (learner_id, day)
+);
+```
+
+One row per learner per UTC day on which they finished at least one item — the raw fact
+behind the streak (LAG-1209). A finished item is the learner's own turn in a coaching talk
+about a training material: a drill, or any talk turn on that material. Written by
+`bot/coaching.py` on the first such turn of a day (`babciobot/streaks.py` holds the
+inserts and the streak math); read by the weekly heartbeat, never written by it.
+
+`UNIQUE (learner_id, day)` is the whole idempotency: the second drill of a day inserts
+nothing, so a replayed update cannot inflate a streak. The streak is computed from the
+rows on demand (`current_streak`: a run of consecutive days ending today or yesterday —
+the day in progress does not break it), never kept as a counter. The `CHECK` keeps a
+malformed `day` out: every comparison downstream is a plain string comparison, and a
+timestamp-shaped value would sort wrong forever.
 
 ## `messages`
 

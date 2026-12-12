@@ -1,4 +1,4 @@
-"""Tests for rendering the heartbeat report: counts, UTC stamps and readable ages."""
+"""Tests for rendering the heartbeat report: counts, UTC stamps, streaks, readable ages."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from babciobot.modes.heartbeat.stats import HeartbeatSnapshot, render_report
+from babciobot.modes.heartbeat.stats import HeartbeatSnapshot, LearnerStreak, render_report
 
 FROZEN_NOW = datetime(2026, 12, 10, 9, 0, 0, tzinfo=UTC)
 
@@ -15,12 +15,14 @@ def _snapshot(
     *,
     posted: int = 3,
     last_posted_at: datetime | None = FROZEN_NOW - timedelta(hours=15),
+    streaks: tuple[LearnerStreak, ...] = (),
 ) -> HeartbeatSnapshot:
     """Build the statistics a heartbeat report renders."""
     return HeartbeatSnapshot(
         now=FROZEN_NOW,
         posted_last_7_days=posted,
         last_posted_at=last_posted_at,
+        streaks=streaks,
     )
 
 

@@ -24,8 +24,10 @@ the user with buttons, like filling a cart. Reconfigurable. Not built; see the P
 
 **DM** - a private chat between one learner and the bot. Where coaching talk happens.
 
-**Streak** - per learner, the count of days in a row with at least one finished item.
-Planned for the heartbeat (LAG-1209); not stored yet.
+**Streak** - per learner, the count of days in a row with at least one finished item: a
+learner's own turn in a coaching talk about a material (a drill, or any talk turn on it).
+Stored one row per finished day in `streak_days` (`streaks.py`); shown in the weekly
+heartbeat (LAG-1209).
 
 ## Core objects
 
@@ -162,8 +164,7 @@ today (ADR 0001); launchd calendar jobs from `config.toml` are planned (LAG-1220
 outside the bot.
 
 **Heartbeat** - a weekly mode run that posts liveness to the group: materials posted in
-the last 7 days and the time of the last one. Stores no material. Streak comes later
-(LAG-1209).
+the last 7 days, the time of the last one, and each learner's streak. Stores no material.
 
 ## Storage
 
