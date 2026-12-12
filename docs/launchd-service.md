@@ -129,6 +129,11 @@ Restore:
 
 ## Boot and crash behaviour
 
+- App Nap (LAG-1223): the job runs under `/usr/bin/caffeinate -i` with
+  `ProcessType=Interactive`, so a locked screen does not freeze the bot (the transcriber
+  froze this way, LAG-694). A plist change needs `bootout` + `bootstrap`; `kickstart` alone
+  keeps the old plist. Test: lock the screen for an hour, DM the bot, expect an answer in 30 s.
+
 - `RunAtLoad` starts the job when it is bootstrapped and whenever the user logs in.
 - The plist is a **LaunchAgent** in the `gui` domain, so "comes back after a reboot"
   means the Mac must auto-login the user; on the login screen (or a FileVault unlock
