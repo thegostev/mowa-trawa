@@ -62,6 +62,8 @@ plus `config.py`, `golden.py` and `logmask.py` at package root. `core/` does not
 `config.py` and `db/` play its part and import nothing above them.
 `scripts/benchmark/` is the model benchmark (golden set + telc rubric);
 `scripts/correct.py` holds the production correction prompt that the benchmark imports;
+`scripts/rating_sheet_merge.py` merges Alex's filled telc rating sheet into the six
+synthetic writing samples (LAG-1199, agreement mode needs human scores);
 `scripts/spike/voice_smoke.py` re-checks the Superwhisper `Mowa` mode
 (`docs/superwhisper-mowa-mode.md`). `prompts/` holds the coach persona and the mode prompts.
 Built learner commands: `/start`, `/status`, `/zglos`. Planned: `/dalej`, `/koniec`,
