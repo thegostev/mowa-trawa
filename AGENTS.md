@@ -55,14 +55,17 @@ layers below it, never above or sideways unless listed:
 
 `tests/unit/test_layers.py` enforces it.
 
-**Exists today:** `babciobot/` has `bot/`, `db/`, `llm/`, `materials/`, `coach/`,
-`modes/`, `cli/`, `images/`, `delivery/`, `speech/`, plus `config.py`
-and `golden.py` at package root. `scripts/benchmark/` is the model benchmark (golden set
-+ telc rubric), `scripts/spike/voice_smoke.py` is the LAG-1200 voice handoff probe, and
-`scripts/correct.py` a one-off correction CLI. `core/` does not exist yet; `prompts/`
-holds the coach persona (LAG-1172) and the mode prompts.
-`materials/` is the repository for training material and coaching talk; it replaced the
-retired `session/` package, which LAG-1168 removed.
+**Exists today (2026-12-12):** `babciobot/` has `bot/`, `db/`, `llm/`, `materials/`,
+`coach/`, `modes/` (flashcards, picture, heartbeat, template), `cli/`, `images/`,
+`delivery/`, `speech/` (Superwhisper transcriber, speech numbers, Gemini hint; ADR 0004),
+plus `config.py`, `golden.py` and `logmask.py` at package root. `core/` does not exist yet:
+`config.py` and `db/` play its part and import nothing above them.
+`scripts/benchmark/` is the model benchmark (golden set + telc rubric);
+`scripts/correct.py` holds the production correction prompt that the benchmark imports;
+`scripts/spike/voice_smoke.py` re-checks the Superwhisper `Mowa` mode
+(`docs/superwhisper-mowa-mode.md`). `prompts/` holds the coach persona and the mode prompts.
+Built learner commands: `/start`, `/status`, `/zglos`. Planned: `/dalej`, `/koniec`,
+`/pomoc`, free chat, ask on return (LAG-1195, LAG-1196).
 
 ## Style
 
@@ -127,5 +130,7 @@ Git holds no personal data. Fake learners everywhere in code, tests and docs: **
 - Mode scripts use a plain `Bot`; only `bot/` runs the long-polling `Application`. One
   SQLite file in WAL mode, keep writes short.
 - Spoilers: HTML parse mode, `<tg-spoiler>`. Work button URL: see `CONTEXT.md`.
-- Schema change: bump `SCHEMA_VERSION`; data is disposable. Re-run the benchmark when the
+- Schema change: bump `SCHEMA_VERSION` **and** add a frozen step in `db/migrations.py`; the
+  live DB holds learner data and is never recreated. `tests/unit/test_schema_drift.py`
+  fails when `schema.py` and the migrations disagree. Re-run the benchmark when the
   coach prompt or model changes: the golden set is the drift check.

@@ -43,5 +43,5 @@ Superwhisper generates a new key; the display name lookup keeps the bot working.
 2. Turn **AI processing off** and all extra toggles off (table above).
 3. Check `~/Documents/superwhisper/modes/*.json` says `"name": "Mowa"` and
    `"languageModelID": ""`.
-4. Run `scripts/spike/voice_smoke.sh <audio> --dry-run` and then without the flag; it
+4. Run `.venv/bin/python scripts/spike/voice_smoke.py <audio> --dry-run` and then without the flag; it
    prints wall time, `processingTime`, `languageSelected`, model and word segments.
