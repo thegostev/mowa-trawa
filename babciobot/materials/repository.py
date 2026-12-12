@@ -126,16 +126,20 @@ class MaterialsRepository:
             "SELECT content_json FROM materials WHERE mode = ? ORDER BY id DESC",
             (mode,),
         ).fetchall()
-        collected: list[str] = []
-        for row in rows:
-            try:
-                payload = json.loads(row["content_json"])
-            except (json.JSONDecodeError, TypeError):
-                continue
-            elements = payload.get("elements") if isinstance(payload, dict) else None
-            if isinstance(elements, list):
-                collected.extend(str(item) for item in elements if str(item).strip())
-        return tuple(collected)
+        return _collect_elements(rows)
+
+    def elements_for_mode_in_group(self, mode: str, group_slug: str) -> tuple[str, ...]:
+        """Return every item a mode published to one group, skipping ``failed`` rows.
+
+        A failed material never reached the group, so its items stay unused there. The
+        picture folder source reads its used-list from here.
+        """
+        rows = self._conn.execute(
+            "SELECT content_json FROM materials WHERE mode = ? AND group_slug = ? "
+            "AND status != ? ORDER BY id DESC",
+            (mode, group_slug, MaterialStatus.FAILED.value),
+        ).fetchall()
+        return _collect_elements(rows)
 
     def count_posted_since(self, since_iso: str) -> int:
         """Count materials posted at or after an ISO8601 UTC timestamp.
@@ -344,3 +348,17 @@ class MaterialsRepository:
                 (now_iso, now_iso, talk_id),
             )
         return cur.rowcount == 1
+
+
+def _collect_elements(rows: Sequence[sqlite3.Row]) -> tuple[str, ...]:
+    """Return the ``elements`` items of each row's ``content_json``, skipping bad JSON."""
+    collected: list[str] = []
+    for row in rows:
+        try:
+            payload = json.loads(row["content_json"])
+        except (json.JSONDecodeError, TypeError):
+            continue
+        elements = payload.get("elements") if isinstance(payload, dict) else None
+        if isinstance(elements, list):
+            collected.extend(str(item) for item in elements if str(item).strip())
+    return tuple(collected)

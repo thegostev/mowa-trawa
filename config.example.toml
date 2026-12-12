@@ -174,7 +174,18 @@ min_minutes_between_runs = 60
 # never buys an image. The answer key is the scene prompt; the coach compares text
 # answers against it. Voice answers arrive with LAG-1171.
 enabled = true
-# Model that writes the scene prompt; falls back to [models] picture_scene.
+# Where the picture comes from - the one toggle:
+#   "generated" - LLM writes a scene prompt, [images] draws it (about $0.04 a picture).
+#   "folder"    - pick a stored picture from `folder`; no LLM, no image cost.
+source = "generated"
+# Folder source only. Relative paths are read from the repo root. Each picture is an
+# image (.jpg/.jpeg/.png/.webp, max 10 MB) plus a same-name .txt with an English
+# description of the scene: that text is the coach's answer key. Pictures go in file-name
+# order; each one is used once per group (marked in the materials table). When a group
+# has used them all, the run fails with exit 1 and says so - it never repeats one.
+folder = "pictures"
+# Model that writes the scene prompt (generated source only); falls back to
+# [models] picture_scene.
 # scene_model = "deepseek-v4.1-flash"
 # One picture per window: a second trigger within N minutes exits 0 without posting.
 min_minutes_between_runs = 60

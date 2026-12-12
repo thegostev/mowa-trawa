@@ -276,6 +276,7 @@ def run(
             clock=active_clock,
             repo_root=config.repo_root,
             dry_run=dry_run,
+            group_slug=resolved.slug,
         )
         result = mode.build(ctx)
 
