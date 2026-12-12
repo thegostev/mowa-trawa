@@ -7,6 +7,7 @@ the handlers actually touch, which is the point of keeping the handlers thin.
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 import threading
 from datetime import UTC, datetime, timedelta
@@ -990,3 +991,53 @@ async def test_coach_message_falls_back_to_plain_text_when_telegram_rejects_html
 
     assert update.effective_message.replies == ["**Odpowiedź**"]
     assert update.effective_message.parse_modes == [None]
+
+
+# --- the daily streak fact (LAG-1209) ------------------------------------------------
+
+
+def _streak_rows(config: Any) -> list[sqlite3.Row]:
+    """Return the stored finished days, oldest first."""
+    conn = connect(config.storage.db_path)
+    try:
+        return conn.execute(
+            "SELECT learner_id, day FROM streak_days ORDER BY id"
+        ).fetchall()
+    finally:
+        conn.close()
+
+
+def test_handle_dm_records_the_finished_day(configured_config):
+    """A learner turn in an open material talk finishes the day exactly once."""
+    learner, _, _ = _coach_setup(configured_config)
+    handlers.handle_dm(configured_config, learner, 111111, "Ja idę do sklep.", llm=FakeCoachLlm())
+    handlers.handle_dm(configured_config, learner, 111111, "a drugi raz", llm=FakeCoachLlm())
+    rows = _streak_rows(configured_config)
+    assert len(rows) == 1  # the second message of the day inserts nothing
+    assert rows[0]["day"] == datetime.now(tz=UTC).date().isoformat()
+
+
+def test_handle_dm_records_before_the_coach_answers(configured_config, monkeypatch, caplog):
+    """A model outage must not cost the learner the day they did the work."""
+    learner, _, _ = _coach_setup(configured_config)
+
+    def locked(conn: Any, **kwargs: Any) -> bool:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr("babciobot.bot.coaching.record_finished_item", locked)
+    with caplog.at_level(logging.WARNING):
+        answer = handlers.handle_dm(
+            configured_config, learner, 111111, "Ja idę do sklep.", llm=FakeCoachLlm()
+        )
+    assert answer  # the reply still goes out
+    assert "could not record the finished day" in caplog.text
+
+
+def test_handle_dm_without_an_open_talk_records_nothing(configured_config):
+    """No open talk means no finished item: free chatter on no material is not a day."""
+    init_database(configured_config)  # the bot boots this way; handle_dm assumes it
+    learner = configured_config.learners["ania"]
+    handlers.handle_dm(
+        configured_config, learner, 111111, "hej, co slychac?", llm=FakeCoachLlm()
+    )
+    assert _streak_rows(configured_config) == []
