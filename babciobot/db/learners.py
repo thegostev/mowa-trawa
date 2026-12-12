@@ -42,6 +42,12 @@ def get_learner(conn: sqlite3.Connection, slug: str) -> LearnerRecord | None:
     return LearnerRecord.from_row(row) if row is not None else None
 
 
+def learners(conn: sqlite3.Connection) -> tuple[LearnerRecord, ...]:
+    """Return every learner row, ordered by slug so a report reads the same every week."""
+    rows = conn.execute(f"SELECT {_COLUMNS} FROM learners ORDER BY slug").fetchall()
+    return tuple(LearnerRecord.from_row(row) for row in rows)
+
+
 def ensure_learner(
     conn: sqlite3.Connection,
     *,

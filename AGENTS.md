@@ -58,8 +58,8 @@ layers below it, never above or sideways unless listed:
 **Exists today (2026-12-12):** `babciobot/` has `bot/`, `db/`, `llm/`, `materials/`,
 `coach/`, `modes/` (flashcards, picture, heartbeat, template), `cli/`, `images/`,
 `delivery/`, `speech/` (Superwhisper transcriber, speech numbers, Gemini hint; ADR 0004),
-plus `config.py`, `golden.py` and `logmask.py` at package root. `core/` does not exist yet:
-`config.py` and `db/` play its part and import nothing above them.
+plus `config.py`, `golden.py`, `logmask.py` and `streaks.py` at package root. `core/` does
+not exist yet: `config.py` and `db/` play its part and import nothing above them.
 `scripts/benchmark/` is the model benchmark (golden set + telc rubric);
 `scripts/correct.py` holds the production correction prompt that the benchmark imports;
 `scripts/spike/voice_smoke.py` re-checks the Superwhisper `Mowa` mode

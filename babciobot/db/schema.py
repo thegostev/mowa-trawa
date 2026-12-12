@@ -30,7 +30,7 @@ from babciobot.db.migrations import missing_steps, steps_between
 # Bumped only when the DDL below changes in a way an existing database cannot satisfy by
 # re-running ``init_db``. Stamped into ``PRAGMA user_version``. Every bump needs a step in
 # ``babciobot/db/migrations.py``; see ``docs/core-schema.md``.
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 
 class SchemaError(Exception):
@@ -122,6 +122,24 @@ CREATE TABLE IF NOT EXISTS error_reports (
     material_id INTEGER REFERENCES materials(id) ON DELETE SET NULL,
     reason TEXT NOT NULL,
     created_at TEXT NOT NULL
+);
+"""
+
+# --- streak_days -------------------------------------------------------------------
+# One row per learner per UTC day on which they finished at least one item: a drill in a
+# material talk, or any talk turn on that material (LAG-1209). Insert-only, so the second
+# drill of a day changes nothing and a retried turn cannot inflate a streak. The UNIQUE
+# pair is what makes that "once a day" true in the database, not in the caller. The
+# calendar check keeps a malformed day out: every comparison downstream is a plain string
+# comparison, and '2026-12-10T13:00' would sort after '2026-12-10' forever if a timestamp
+# slipped in.
+CREATE_STREAK_DAYS_SQL = """
+CREATE TABLE IF NOT EXISTS streak_days (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    learner_id INTEGER NOT NULL REFERENCES learners(id) ON DELETE CASCADE,
+    day TEXT NOT NULL CHECK (day = date(day) AND date(day) IS NOT NULL),
+    created_at TEXT NOT NULL,
+    UNIQUE (learner_id, day)
 );
 """
 
@@ -226,6 +244,16 @@ TABLES: tuple[Table, ...] = (
         why=(
             "The flagged set: learner reports of wrong Polish, with the open talk and "
             "material when there is one. The mirror of the golden set."
+        ),
+    ),
+    Table(
+        name="streak_days",
+        ddl=CREATE_STREAK_DAYS_SQL,
+        indexes=(),
+        why=(
+            "One learner per UTC day with at least one finished item. UNIQUE(learner_id, "
+            "day) is the whole idempotency of the streak: the first item writes the row, "
+            "the rest of the day's items do not."
         ),
     ),
     Table(
