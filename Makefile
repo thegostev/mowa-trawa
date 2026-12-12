@@ -35,7 +35,13 @@ hooks:
 # commands for a human. Installing is Alex's step (see docs/launchd-service.md).
 SERVICE_LABEL := com.babciobot.bot
 
-.PHONY: service-plist service-status service-install-help service-restart-help
+.PHONY: service-plist service-status service-install-help service-restart-help backup backup-plist
+
+backup:  # One DB backup now into ~/Projects/babciobot/backups (LAG-1221).
+	$(PY) scripts/backup_db.py --config config.toml
+
+backup-plist:  # Print the daily-backup plist (redirect it into ~/Library/LaunchAgents).
+	$(PY) scripts/render_backup_plist.py
 
 service-plist:  # Print the rendered plist (redirect it into ~/Library/LaunchAgents).
 	$(PY) scripts/render_launchd_plist.py
