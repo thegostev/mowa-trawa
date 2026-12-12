@@ -35,6 +35,8 @@ launchctl bootout gui/$(id -u)/com.babciobot.bot 2>/dev/null || true
 make service-plist > ~/Library/LaunchAgents/com.babciobot.bot.plist
 plutil -lint ~/Library/LaunchAgents/com.babciobot.bot.plist   # must print "...: OK"
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.babciobot.bot.plist
+# A bootstrap seconds after bootout can fail with "5: Input/output error" —
+# the job was unloaded too recently. Re-run the same bootstrap; it then loads.
 
 make service-status                            # launchd's view: state, pid, last exit
 tail -n 30 logs/babciobot.log                  # "starting @babciobot — long-polling ..."
