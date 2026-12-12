@@ -152,6 +152,35 @@ the `ProgramArguments` point at `.venv/bin/python scripts/run_bot.py --config
 config.toml`, and the log paths sit under `logs/` (see
 `tests/unit/test_launchd_plist.py`).
 
+## Host setup, checked on the Mac mini (LAG-1223)
+
+Read on `Haralds-Mac-mini` (macOS 26.5.2) on 2026-12-12. `pmset -g custom`, AC Power:
+
+```
+ Sleep On Power Button 1
+ autorestartatconnect 0
+ standby              0
+ ttyskeepawake        1
+ powernap             1
+ womp                 1
+ displaysleep         0
+ networkoversleep     0
+ sleep                0
+ tcpkeepalive         1
+ autorestart          1
+ disksleep            10
+```
+
+| Setting | Value then | Wanted | State |
+| --- | --- | --- | --- |
+| never sleep | `sleep 0` | `0` | ✅ already right |
+| start after power loss | `autorestart 1` | `1` | ✅ already right |
+| macOS updates: download | `SoftwareUpdate AutomaticDownload = 1` | on | ✅ |
+| macOS updates: install | `SoftwareUpdate AutomaticallyInstallMacOSUpdates = 1` | off | ❌ **installs macOS updates by itself** — change: `sudo defaults write /Library/Preferences/com.apple.SoftwareUpdate AutomaticallyInstallMacOSUpdates -bool false`, install by hand outside learner hours |
+| auto-login | `AutoLoginUser` not in `/Library/Preferences/com.apple.loginwindow.plist` | user logged in | ❌ set in System Settings → Users & Groups → Login Options (GUI + password, Alex) |
+| Superwhisper starts at login | `com.alex.transcriber` LaunchAgent loaded and running | starts | ✅ LaunchAgent — starts with the login |
+| Shortcuts start at login | not verifiable from the CLI | starts | ☐ confirm in GUI (Alex) |
+
 Only Alex can test these, once, on the Mac mini:
 
 1. `bootstrap` → `make service-status` shows `state = running`, and `/status` answers in
