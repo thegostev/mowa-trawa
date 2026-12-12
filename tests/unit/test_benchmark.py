@@ -620,9 +620,22 @@ def test_out_of_range_score_rejected(tmp_path):
 def test_shortlist_defaults_are_the_cloud_models():
     specs = runner.load_models()
     defaults = [s.id for s in specs if s.default]
-    assert len(defaults) == 4
+    # The LAG-319 sweep: the five live contenders (deepseek-v4.1-flash, deepseek-v4-pro,
+    # gemma4:31b, glm-5.2, glm-5.4); the three retired ids and the disqualified
+    # mistral-large-4 stay off the default sweep (LAG-1199).
+    assert len(defaults) == 5
+    assert "mistral-large-4" not in defaults
     # Bielik has no cloud tag (T-04), so it must not be in the default sweep.
     assert not any("bielik" in d.lower() for d in defaults)
+
+
+def test_the_retired_ids_stay_listed_but_are_not_run():
+    """deepseek-v4-flash:preview's retirement caused the 2026-12-11 outage; keep the record."""
+    specs = {s.id: s for s in runner.load_models()}
+    for gone in ("qwen3.5:397b", "deepseek-v4-flash:preview", "mistral-large-3:675b"):
+        assert gone in specs and not specs[gone].default
+    assert specs["deepseek-v4.1-flash"].id_confidence == "verified"
+    assert specs["gemma4:31b"].id_confidence == "verified"
 
 
 def test_resolve_models_accepts_an_ad_hoc_id():
@@ -1057,8 +1070,8 @@ def test_cli_dry_run_costs_nothing(tmp_path, monkeypatch, capsys):
     assert code == 0
     out = capsys.readouterr().out
     assert "no API calls made" in out
-    # 4 default shortlist models x 2 records.
-    assert "8 call(s) across 4 model(s)" in out
+    # 5 default shortlist models x 2 records (LAG-319 sweep; mistral-large-4 is off).
+    assert "10 call(s) across 5 model(s)" in out
 
 
 def test_cli_reports_a_missing_golden_set_as_an_error(tmp_path, capsys):

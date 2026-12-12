@@ -1,31 +1,31 @@
-# Benchmark model shortlist — FYR-194 / T-08.
+# Benchmark model shortlist — FYR-194 / T-08, refreshed for LAG-319 / LAG-535 (2026-12-11).
 #
 # This file exists because the shortlist is genuinely ambiguous and must not be
 # guessed in code. T-04's resolution names 5 candidates using the ollama.com
-# *website* tags (`qwen3.5:cloud`, `glm-5.2:cloud`, `deepseek-v4-flash:cloud`,
-# `gemma4:cloud`, plus local `SpeakLeash/bielik-11b-v3.0-instruct`). But T-04's
-# own "API surface" section records that those `:cloud` tags **404** on the
-# OpenAI-compatible endpoint `https://ollama.com/v1` that `LLMClient` talks to —
-# `/v1/models` returns un-suffixed ids instead. `config.toml` says the same
-# thing, and already uses `deepseek-v4-flash:preview` / `glm-5.2`.
+# *website* tags; those `:cloud` tags 404 on the OpenAI-compatible endpoint
+# `https://ollama.com/v1` that `LLMClient` talks to — `/v1/models` returns
+# un-suffixed ids instead.
 #
-# So the ids below are the T-04 shortlist *translated* to the ids the endpoint
-# actually serves. Two of the four are inferred rather than verified, and one
-# shortlist member cannot be benchmarked through this client at all — flagged
-# per-entry. Ania: run `--list-models` first (it hits GET /v1/models) and fix
-# any id here before the real run. Editing this file is a one-line change; no
-# code touches model ids.
+# The LAG-319 live run (2026-12-11, 26 golden sentences + 6 synthetic telc scripts)
+# settled the ids: everything marked `id_confidence = "verified"` below was served by
+# /v1/models on 2026-12-11 and seen in that run. Three earlier ids retired that day
+# and are kept with default = false and a "gone" note so the history stays explainable.
+# Re-check with `--list-models` before the next real run. Editing this file is a
+# one-line change; no code touches model ids.
 #
 # `default = false` entries are not run unless named explicitly with --models.
+#
+# Agreement-mode re-run (step 5, blocked on the human rating sheet — LAG-1199):
+# --models deepseek-v4.1-flash gemma4:31b deepseek-v4-pro:0813 --task grading --grading-mode agreement
 
 [[model]]
 id = "qwen3.5:397b"
 label = "Qwen 3.5"
 usage_tier = "medium"
-default = true
-id_confidence = "inferred"
+default = false
+id_confidence = "retired"
 why = "Only cloud model with an explicit multilingual claim (201 languages) — best prior for Polish (T-04)."
-id_note = "T-04 lists the website tag `qwen3.5:cloud`; /v1/models returned `qwen3.5:397b`. Confirm with --list-models."
+id_note = "T-04 lists the website tag `qwen3.5:cloud`; /v1/models returned `qwen3.5:397b`. Confirm with --list-models. Gone from /v1/models as of 2026-12-11."
 
 [[model]]
 id = "glm-5.2"
@@ -33,26 +33,65 @@ label = "GLM 5.2"
 usage_tier = "high"
 default = true
 id_confidence = "verified"
-why = "Strongest raw model in the catalogue; current config.toml grading model. Burns the plan cap fastest (High tier)."
-id_note = "Id verified against /v1/models in FYR-187 step 0."
+why = "Strongest raw model in the catalogue and the strongest all-rounder of the LAG-319 run (97.7 on the golden set, 2 grading JSON failures). Burns the plan cap fastest (High tier)."
+id_note = "Id verified against /v1/models in FYR-187 step 0; served in the LAG-319 run 2026-12-11."
+
+[[model]]
+id = "glm-5.4"
+label = "GLM 5.4"
+usage_tier = "high"
+default = true
+id_confidence = "verified"
+why = "LAG-319 run 2026-12-11: 87.5 on the golden set with 5 broken-JSON grading failures (unescaped quotes in explanations) and over-scored the weak e-mail. Kept as the newest GLM for comparison."
+id_note = "Served per /v1/models 2026-12-11 (LAG-319 run)."
+
+[[model]]
+id = "mistral-large-4"
+label = "Mistral Large 4"
+usage_tier = "medium"
+default = false
+id_confidence = "verified"
+why = "LAG-319 run 2026-12-11: disqualified on the golden set (edited a correct control sentence, 84.2) and timed out on 4 of 6 grading scripts at timeout_seconds = 60. Kept off the default sweep; name it explicitly with --models if a re-check is wanted."
+id_note = "Served per /v1/models 2026-12-11 (LAG-319 run)."
 
 [[model]]
 id = "deepseek-v4-flash:preview"
 label = "DeepSeek V4 Flash"
 usage_tier = "medium"
+default = false
+id_confidence = "retired"
+why = "Efficient 13B-active MoE; best latency/cost prior for per-message correction. Correction model until 2026-12-11."
+id_note = """Id verified against /v1/models in FYR-187 step 0, then retired: GONE from /v1/models on
+2026-12-11 (LAG-319). It was config.toml's default/correction/grading until LAG-1199;
+correction and grading calls failed in that window until the tables were switched."""
+
+[[model]]
+id = "deepseek-v4.1-flash"
+label = "DeepSeek V4.1 Flash"
+usage_tier = "medium"
 default = true
 id_confidence = "verified"
-why = "Efficient 13B-active MoE; best latency/cost prior for per-message correction. Current config.toml correction model."
-id_note = "Id verified against /v1/models in FYR-187 step 0."
+why = "LAG-535 pick for correction, grading and default (2026-12-11): 97.7 on the golden set (p50 1.6s) and the best adherence run among the flash tier."
+id_note = "Served per /v1/models 2026-12-11 (LAG-319 run), re-checked 2026-12-12. Current config.toml pick with gemma4:31b as its fallback."
+
+[[model]]
+id = "deepseek-v4-pro:0813"
+label = "DeepSeek V4 Pro"
+usage_tier = "medium"
+default = true
+id_confidence = "verified"
+why = "The strict grader of the LAG-319 run: same bands as gemma4:31b on every script and failed the weak e-mail (6/20). Keep it in the agreement-mode re-run as the flash pick's control."
+id_note = "Served per /v1/models 2026-12-11 (LAG-319 run). 95.4 on the golden set."
 
 [[model]]
 id = "gemma4:31b"
 label = "Gemma 4"
 usage_tier = "low"
 default = true
-id_confidence = "inferred"
-why = "Cheapest cap burn (Low tier) — the budget baseline. If it is good enough at Polish, everything else is overspend."
-id_note = "T-04 lists website tags `gemma4:cloud` / `gemma4:31b-cloud`; /v1/models returned `gemma4:31b`. Confirm with --list-models."
+id_confidence = "verified"
+why = "Cheapest cap burn (Low tier) and the LAG-535 fallback: strict grader — same bands as deepseek-v4-pro everywhere, failed the weak e-mail (6/20, below B1)."
+id_note = """Served per /v1/models: seen in the LAG-319 run 2026-12-11, re-checked 2026-12-12. Earlier only
+inferred from the website tags; now the verified budget baseline and every job's fallback."""
 
 [[model]]
 id = "SpeakLeash/bielik-11b-v3.0-instruct"
@@ -70,6 +109,6 @@ id = "mistral-large-3:675b"
 label = "Mistral Large 3"
 usage_tier = "medium"
 default = false
-id_confidence = "inferred"
-why = "T-04's named alternate — 'dozens of languages' but Polish is not among the 11 listed. Include only if a slot frees up."
-id_note = "Website tag is `mistral-large-3:675b-cloud`; /v1/models returned `mistral-large-3:675b`."
+id_confidence = "retired"
+why = "T-04's named alternate — 'dozens of languages' but Polish is not among the 11 listed."
+id_note = "Website tag was `mistral-large-3:675b-cloud`; /v1/models returned `mistral-large-3:675b`. GONE from /v1/models as of 2026-12-11."
