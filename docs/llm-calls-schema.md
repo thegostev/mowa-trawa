@@ -20,7 +20,9 @@ behind the columns.
 CREATE TABLE IF NOT EXISTS llm_calls (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at TEXT NOT NULL,          -- ISO8601 UTC
-    job TEXT NOT NULL,                 -- "correction", "grading", ...
+    job TEXT NOT NULL,                 -- coach, flashcards_generate, flashcards_check,
+                                       -- picture_scene, image, pronunciation, correction,
+                                       -- grading, benchmark:*
     model TEXT NOT NULL,
     attempt INTEGER NOT NULL,          -- 1-based; >1 means a retry fired
     status TEXT NOT NULL,              -- "ok" | "error"

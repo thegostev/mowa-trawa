@@ -1,6 +1,8 @@
 # PRD 0001 - The group is a marketplace of telc training plugins
 
 Date: 2026-12-11. Status: accepted. Kind: product decision (ADR-style).
+State 2026-12-12: flashcards, picture, heartbeat, voice answers, Work button + coaching
+talk and `/zglos` are live; presentation waits for the LAG-1178 grilling.
 Changed 2026-12-11: MVP order follows the `telc-areas.md` ranking - presentation (rank 1)
 replaces picture (rank 3) in the MVP; picture moves to next.
 
@@ -29,7 +31,7 @@ shape of the product:
 3. **Small and easy.** One item takes 2-10 minutes, on a phone, with one hand.
 4. **Voice first.** The voice answer (max 3 min) is the main input: it trains speaking, the
    only hard gate of the exam, and it lets the learner skip hard written grammar. Text is
-   accepted too. Pipeline: ADR 0004 (proposed).
+   accepted too. Pipeline: ADR 0004 (accepted 2026-12-11: Superwhisper `Mowa` mode).
 5. **Group = shelf.** A group gets one catalog of plugins; all members see the same posts.
    A different mix means a different group. Each post has a Work button that opens a DM
    talk for that material.

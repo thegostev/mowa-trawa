@@ -2,7 +2,9 @@
 """Render the launchd plist template with this checkout's absolute paths.
 
 launchd does not expand ``~`` or environment variables inside a plist, so the committed
-template carries ``__REPO_ROOT__`` and this script substitutes the absolute repo root.
+template carries ``__REPO_ROOT__`` and ``__LOG_DIR__``; this script substitutes absolute
+paths. The log dir defaults to ``<repo>/logs``; the deploy clone passes
+``~/Library/Logs/babciobot`` (LAG-1215).
 Print-only by default — redirect stdout into ``~/Library/LaunchAgents/``. With
 ``--output`` it writes a file; ``--dry-run`` then prints instead of writing.
 
@@ -22,14 +24,16 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE_PATH = REPO_ROOT / "packaging" / "launchd" / "com.babciobot.bot.plist.template"
 PLACEHOLDER_REPO_ROOT = "__REPO_ROOT__"
+PLACEHOLDER_LOG_DIR = "__LOG_DIR__"
 LABEL = "com.babciobot.bot"
 
 
-def render(repo_root: Path | None = None) -> str:
-    """Return the plist template with every ``__REPO_ROOT__`` replaced by an absolute path.
+def render(repo_root: Path | None = None, log_dir: Path | None = None) -> str:
+    """Return the plist template with ``__REPO_ROOT__`` and ``__LOG_DIR__`` made absolute.
 
     Args:
         repo_root: Checkout to bake into the plist; defaults to this script's repo root.
+        log_dir: Where launchd writes stdout/stderr; defaults to ``<repo_root>/logs``.
 
     Raises:
         FileNotFoundError: if the template is missing.
@@ -37,9 +41,11 @@ def render(repo_root: Path | None = None) -> str:
     """
     root = (repo_root or REPO_ROOT).resolve()
     text = TEMPLATE_PATH.read_text(encoding="utf-8")
-    rendered = text.replace(PLACEHOLDER_REPO_ROOT, str(root))
-    if PLACEHOLDER_REPO_ROOT in rendered:
-        raise ValueError(f"unrendered {PLACEHOLDER_REPO_ROOT} left in {TEMPLATE_PATH}")
+    logs = (log_dir.expanduser() if log_dir else root / "logs").resolve()
+    rendered = text.replace(PLACEHOLDER_REPO_ROOT, str(root)).replace(PLACEHOLDER_LOG_DIR, str(logs))
+    for placeholder in (PLACEHOLDER_REPO_ROOT, PLACEHOLDER_LOG_DIR):
+        if placeholder in rendered:
+            raise ValueError(f"unrendered {placeholder} left in {TEMPLATE_PATH}")
     return rendered
 
 
@@ -51,6 +57,12 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         default=REPO_ROOT,
         help="Checkout path to bake in (default: this script's repo root).",
+    )
+    parser.add_argument(
+        "--log-dir",
+        type=Path,
+        default=None,
+        help="Directory for launchd's stdout/stderr files (default: <repo-root>/logs).",
     )
     parser.add_argument(
         "--output",
@@ -65,7 +77,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        rendered = render(args.repo_root)
+        rendered = render(args.repo_root, args.log_dir)
     except FileNotFoundError:
         print(f"template not found: {TEMPLATE_PATH}", file=sys.stderr)
         return 2

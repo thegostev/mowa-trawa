@@ -1,6 +1,8 @@
 # 0001 - Modes run from an outside scheduler, not from the bot
 
-Date: 2026-12-10. Status: accepted.
+Date: 2026-12-10. Status: accepted. Proposed amendment: LAG-1220 keeps the outside
+scheduler but moves it from Apple Shortcuts to launchd calendar jobs rendered from
+`config.toml`, so schedules live in git.
 
 ## Context
 

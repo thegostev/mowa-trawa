@@ -366,3 +366,21 @@ def test_reopening_an_old_material_closes_the_current_talk(repo, learner_id):
 
     assert reopened.id == old.id and reopened.closed_at is None
     assert repo.get_talk(current.id).closed_at == "2026-12-10T11:00:00+00:00"
+
+
+def test_elements_for_mode_in_group_filters_group_and_failed(repo):
+    """Only this group's non-failed rows count; other groups and failed sends do not."""
+
+    def store(group: str, item: str) -> int:
+        return repo.create(
+            mode="picture",
+            group_slug=group,
+            content_json=json.dumps({"text": "x", "elements": [item]}),
+            now_iso=utc_now_iso(),
+        ).id
+
+    store("ania-piotr", "picture:a.jpg")
+    store("other", "picture:b.jpg")
+    repo.mark_failed(store("ania-piotr", "picture:c.jpg"))
+
+    assert repo.elements_for_mode_in_group("picture", "ania-piotr") == ("picture:a.jpg",)

@@ -100,12 +100,16 @@ class ModeContext:
     ``dry_run`` lets a mode skip a side effect whose only purpose is the real post (the
     picture mode never buys an image for a preview); the LLM calls modes already make in
     a dry run stay, because the preview needs their output.
+
+    ``group_slug`` is the ``[groups.<slug>]`` key the run posts for, so a mode can keep
+    per-group state (the picture folder source never repeats a picture in one group).
     """
 
     config: Config
     clock: Clock
     repo_root: Path
     dry_run: bool = False
+    group_slug: str = ""
 
 
 class Mode(Protocol):

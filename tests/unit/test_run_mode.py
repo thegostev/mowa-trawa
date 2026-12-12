@@ -560,7 +560,7 @@ def test_main_dry_run_exits_zero_and_sends_nothing(tmp_path: Path, capsys: Any) 
     config_path.write_text(MINIMAL_CONFIG)
     code = run_mode.main(["--config", str(config_path), "template", "--dry-run"])
     assert code == 0
-    assert (tmp_path / "logs" / "babciobot.log").exists()
+    assert (tmp_path / "logs" / "run-mode.log").exists()
     assert "dry-run" in capsys.readouterr().out
 
 
@@ -588,7 +588,7 @@ def test_mode_log_never_records_the_bot_token(tmp_config: Any) -> None:
     """httpx logs each request URL at INFO, and a Telegram URL holds the bot token.
 
     The mode runner must quiet httpx like the long-running bot does, so a mode run
-    never writes ``/bot<token>/`` into logs/babciobot.log (LAG-1166 live check).
+    never writes ``/bot<token>/`` into logs/run-mode.log (LAG-1166 live check).
     """
     import logging
 
@@ -605,3 +605,27 @@ def test_mode_log_never_records_the_bot_token(tmp_config: Any) -> None:
         handler.flush()
     assert log_path.exists()
     assert secret not in log_path.read_text(encoding="utf-8")
+
+
+def test_mode_run_writes_its_own_log_not_the_bot_log(tmp_config: Any) -> None:
+    """LAG-1222: one log file per process type — a mode run writes run-mode.log only.
+
+    The bot and a mode run used to share one rotating file; RotatingFileHandler is
+    not safe across processes (lines can go to a rotated-away file or drop at
+    rotation), so the two entries point at separate files now.
+    """
+    log_path = run_mode._configure_logging(tmp_config)
+    assert log_path.name == "run-mode.log"
+    assert (tmp_config.logs.dir / "bot.log").exists() is False
+
+
+def test_the_mode_context_carries_the_resolved_group(
+    tmp_config: Any, monkeypatch: Any
+) -> None:
+    """A mode with per-group state (picture folder) sees which group the run is for."""
+    mode = ContextMode()
+    monkeypatch.setattr(run_mode, "get_mode", lambda name: mode)
+
+    run_mode.run("context", tmp_config, store=FakeStore(), poster=FakePoster())
+
+    assert mode.contexts[0].group_slug == tmp_config.resolve_group(None).slug

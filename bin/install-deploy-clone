@@ -1,0 +1,247 @@
+#!/usr/bin/env bash
+# Install or update the deploy clone the live bot runs from (LAG-1215).
+#
+# The launchd bot must not run from the synced Obsidian vault: every edit, branch switch or
+# agent worktree there would land in the running service. This script makes a clean clone
+# outside the vault at the exact commit the vault clone has checked out, builds its venv,
+# copies config.toml with logs moved to ~/Library/Logs/babciobot, runs the gate and the
+# token check, then switches the launchd job to the new clone. If the new bot does not
+# come up, it puts the old plist back.
+#
+# Run it on the Mac mini, from the vault clone:
+#   bin/install-deploy-clone --dry-run     # print every step, change nothing
+#   bin/install-deploy-clone               # do it (asks once before the switch)
+#
+# Re-run it to update the deploy clone to the vault clone's current commit (until
+# LAG-1218 adds make deploy). Database and .env stay where config.toml says (~/Projects).
+set -euo pipefail
+
+LABEL="com.babciobot.bot"
+SOURCE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TARGET="$HOME/Services/mowa-trawa"
+LOG_DIR="$HOME/Library/Logs/babciobot"
+PYTHON="/opt/homebrew/bin/python3.12"
+DRY_RUN=0
+ASSUME_YES=0
+ALLOW_DIRTY=0
+SKIP_SWITCH=0
+
+usage() {
+    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
+    cat <<EOF
+
+Options:
+  --target DIR     deploy clone path (default: $TARGET)
+  --log-dir DIR    bot + launchd logs (default: $LOG_DIR)
+  --dry-run        print the plan, change nothing
+  --yes            do not ask before the launchd switch
+  --allow-dirty    go on when the vault clone has uncommitted code changes
+  --no-switch      build and check the clone, leave launchd alone
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --target) TARGET="$2"; shift 2 ;;
+        --log-dir) LOG_DIR="$2"; shift 2 ;;
+        --dry-run) DRY_RUN=1; shift ;;
+        --yes) ASSUME_YES=1; shift ;;
+        --allow-dirty) ALLOW_DIRTY=1; shift ;;
+        --no-switch) SKIP_SWITCH=1; shift ;;
+        -h|--help) usage; exit 0 ;;
+        *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
+    esac
+done
+
+say() { printf '%s install-deploy-clone: %s\n' "$(date +%H:%M:%S)" "$*"; }
+die() { say "STOP: $*" >&2; exit 1; }
+run() {
+    # Print the command; run it unless --dry-run.
+    say "+ $*"
+    if [[ $DRY_RUN -eq 0 ]]; then "$@"; fi
+}
+
+UID_NUM="$(id -u)"
+DOMAIN="gui/$UID_NUM"
+AGENT_PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+
+# --- 0. Preconditions --------------------------------------------------------------
+say "source (vault clone): $SOURCE"
+say "target (deploy clone): $TARGET"
+say "logs: $LOG_DIR"
+[[ $DRY_RUN -eq 1 ]] && say "DRY RUN: nothing will change"
+
+case "$TARGET" in
+    *"/Documents/Obsidian/"*|*"iCloud~md~obsidian"*|*"/Mobile Documents/"*)
+        die "target $TARGET is inside a synced folder; pick a path like ~/Services/mowa-trawa" ;;
+esac
+[[ "$TARGET" == "$SOURCE" ]] && die "target and source are the same folder"
+
+if [[ "$(uname -s)" != "Darwin" ]]; then
+    [[ $DRY_RUN -eq 1 ]] || die "this runs on the Mac mini (macOS) only"
+    say "warning: not macOS - dry run continues, launchd steps are only printed"
+fi
+for tool in git make; do command -v "$tool" >/dev/null || die "missing tool: $tool"; done
+if [[ $DRY_RUN -eq 0 ]]; then
+    for tool in launchctl plutil; do command -v "$tool" >/dev/null || die "missing tool: $tool"; done
+    [[ -x "$PYTHON" ]] || die "missing $PYTHON (brew install python@3.12)"
+fi
+[[ -f "$SOURCE/config.toml" ]] || die "no config.toml in $SOURCE"
+git -C "$SOURCE" rev-parse --git-dir >/dev/null 2>&1 || die "$SOURCE is not a git checkout"
+
+REMOTE_URL="$(git -C "$SOURCE" remote get-url origin)" || die "vault clone has no 'origin' remote"
+BRANCH="$(git -C "$SOURCE" rev-parse --abbrev-ref HEAD)"
+SHA="$(git -C "$SOURCE" rev-parse HEAD)"
+say "remote: $REMOTE_URL"
+say "vault clone is on $BRANCH @ ${SHA:0:8} - the deploy clone gets exactly this commit"
+
+# Uncommitted code changes would be live today but lost in the deploy clone.
+DIRTY_CODE="$(git -C "$SOURCE" status --porcelain -- babciobot scripts prompts bin packaging pyproject.toml Makefile)"
+if [[ -n "$DIRTY_CODE" ]]; then
+    printf '%s\n' "$DIRTY_CODE" | sed 's/^/    /'
+    if [[ $ALLOW_DIRTY -eq 1 ]]; then
+        say "warning: uncommitted code changes above will NOT be in the deploy clone (--allow-dirty)"
+    else
+        die "uncommitted code changes above. Commit and push them first, or pass --allow-dirty to leave them out"
+    fi
+fi
+
+run git -C "$SOURCE" fetch --quiet origin
+if [[ $DRY_RUN -eq 0 ]] && [[ -z "$(git -C "$SOURCE" branch -r --contains "$SHA" 2>/dev/null)" ]]; then
+    die "commit ${SHA:0:8} is not on GitHub yet. Push it first: git -C \"$SOURCE\" push origin $BRANCH"
+fi
+
+# --- 1. Clone or update -------------------------------------------------------------
+if [[ -d "$TARGET/.git" ]]; then
+    say "deploy clone exists: updating"
+    run git -C "$TARGET" fetch --quiet origin
+else
+    run mkdir -p "$(dirname "$TARGET")"
+    run git clone --quiet "$REMOTE_URL" "$TARGET"
+fi
+run git -C "$TARGET" checkout --quiet --detach "$SHA"
+if [[ $DRY_RUN -eq 0 ]] && [[ ! -f "$TARGET/scripts/prepare_deploy_config.py" ]]; then
+    die "commit ${SHA:0:8} predates LAG-1215 (no scripts/prepare_deploy_config.py); commit and push the LAG-1215 change first"
+fi
+
+# --- 2. Venv ------------------------------------------------------------------------
+if [[ -x "$TARGET/.venv/bin/python" ]]; then
+    run "$TARGET/.venv/bin/pip" install --quiet -e "$TARGET[dev]"
+else
+    run make -C "$TARGET" setup
+fi
+
+# --- 3. Config ----------------------------------------------------------------------
+run mkdir -p "$LOG_DIR"
+CONFIG_ARGS=(--source "$SOURCE/config.toml" --target "$TARGET/config.toml" --log-dir "$LOG_DIR")
+if [[ $DRY_RUN -eq 1 ]]; then
+    # Check with the vault venv: the deploy clone has none yet in a dry run.
+    say "+ prepare_deploy_config ${CONFIG_ARGS[*]} --dry-run"
+    if [[ -x "$SOURCE/.venv/bin/python" ]]; then
+        "$SOURCE/.venv/bin/python" "$SOURCE/scripts/prepare_deploy_config.py" "${CONFIG_ARGS[@]}" --dry-run
+    else
+        say "(no vault .venv here; config check skipped in dry run)"
+    fi
+else
+    "$TARGET/.venv/bin/python" "$TARGET/scripts/prepare_deploy_config.py" "${CONFIG_ARGS[@]}" \
+        || die "config check failed; launchd untouched"
+fi
+
+# --- 4. Gate + token check ------------------------------------------------------------
+run make -C "$TARGET" check
+say "+ run_bot.py --check (config, DB, Telegram getMe; no polling)"
+if [[ $DRY_RUN -eq 0 ]]; then
+    (cd "$TARGET" && .venv/bin/python scripts/run_bot.py --config "$TARGET/config.toml" --check --quiet) \
+        || die "run_bot.py --check failed; launchd untouched"
+fi
+
+# --- 5. Render the plist -------------------------------------------------------------
+NEW_PLIST="$TARGET/build/$LABEL.plist"
+run mkdir -p "$TARGET/build"
+if [[ $DRY_RUN -eq 0 ]]; then
+    "$TARGET/.venv/bin/python" "$TARGET/scripts/render_launchd_plist.py" \
+        --repo-root "$TARGET" --log-dir "$LOG_DIR" --output "$NEW_PLIST"
+    plutil -lint "$NEW_PLIST" >/dev/null || die "rendered plist fails plutil -lint"
+else
+    say "+ render_launchd_plist.py --repo-root $TARGET --log-dir $LOG_DIR --output $NEW_PLIST"
+fi
+
+if [[ $SKIP_SWITCH -eq 1 ]]; then
+    say "deploy clone ready; launchd left alone (--no-switch)"
+    exit 0
+fi
+
+# --- 6. Switch launchd -----------------------------------------------------------------
+OLD_PID="$(pgrep -f "scripts/run_bot.py" || true)"
+if [[ -n "$OLD_PID" ]]; then
+    say "running bot now: pid $OLD_PID, cwd $(lsof -a -p "$OLD_PID" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)"
+fi
+if [[ $DRY_RUN -eq 1 ]]; then
+    say "+ cp $AGENT_PLIST $AGENT_PLIST.bak-<timestamp>"
+    say "+ launchctl bootout $DOMAIN/$LABEL"
+    say "+ cp $NEW_PLIST $AGENT_PLIST"
+    say "+ launchctl bootstrap $DOMAIN $AGENT_PLIST"
+    say "+ wait for the new bot; roll back to the backup plist if it does not start"
+    say "dry run done"
+    exit 0
+fi
+
+if [[ $ASSUME_YES -eq 0 ]]; then
+    read -r -p "Switch the live bot to $TARGET now? Learners see ~10 s of silence. [y/N] " answer
+    [[ "$answer" == "y" || "$answer" == "Y" ]] || die "not switched; deploy clone is ready"
+fi
+
+BACKUP=""
+if [[ -f "$AGENT_PLIST" ]]; then
+    BACKUP="$AGENT_PLIST.bak-$(date +%Y%m%d-%H%M%S)"
+    cp "$AGENT_PLIST" "$BACKUP"
+    say "old plist saved: $BACKUP"
+fi
+
+launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
+for _ in $(seq 1 20); do pgrep -f "scripts/run_bot.py" >/dev/null || break; sleep 0.5; done
+pgrep -f "scripts/run_bot.py" >/dev/null && die "an old bot is still running (pid $(pgrep -f scripts/run_bot.py)); stop it by hand, then re-run"
+
+cp "$NEW_PLIST" "$AGENT_PLIST"
+launchctl bootstrap "$DOMAIN" "$AGENT_PLIST"
+
+rollback() {
+    say "new bot did not come up: rolling back"
+    launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
+    if [[ -n "$BACKUP" ]]; then
+        cp "$BACKUP" "$AGENT_PLIST"
+        launchctl bootstrap "$DOMAIN" "$AGENT_PLIST"
+        say "old plist restored and started"
+    fi
+    say "see $LOG_DIR/launchd.err.log"
+    exit 1
+}
+
+NEW_PID=""
+for _ in $(seq 1 30); do
+    NEW_PID="$(pgrep -f "$TARGET/scripts/run_bot.py" || true)"
+    [[ -n "$NEW_PID" ]] && break
+    sleep 1
+done
+[[ -n "$NEW_PID" ]] || rollback
+sleep 8  # let it pass start-up; a token or config error exits in this window
+pgrep -f "$TARGET/scripts/run_bot.py" >/dev/null || rollback
+
+CWD="$(lsof -a -p "$NEW_PID" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)"
+say "new bot: pid $NEW_PID, cwd $CWD"
+case "$CWD" in *"/Documents/Obsidian/"*) rollback ;; esac
+tail -n 5 "$LOG_DIR/babciobot.log" 2>/dev/null || true
+
+cat <<EOF
+
+Done. The live bot runs from $TARGET.
+  Check:     send /status in the group (uptime resets)
+  Logs:      tail -f "$LOG_DIR/babciobot.log"
+  Rollback:  launchctl bootout $DOMAIN/$LABEL; cp "${BACKUP:-<no backup>}" "$AGENT_PLIST"; launchctl bootstrap $DOMAIN "$AGENT_PLIST"
+  Update:    commit + push in the vault clone, then re-run bin/install-deploy-clone
+
+Point every Apple Shortcuts "Run Shell Script" line at the deploy clone:
+  "$TARGET/bin/run-mode" flashcards --group <slug>
+  "$TARGET/bin/run-mode" picture --group <slug>
+  "$TARGET/bin/run-mode" heartbeat --group <slug>
+EOF

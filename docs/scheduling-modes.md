@@ -25,10 +25,12 @@ schedule. The script is the stable command: it finds the repo, activates the ven
    - Script:
 
      ```bash
-     "$HOME/Documents/Obsidian/Utvikling/1 - Code/MowaTrawa/mowa-trawa/bin/run-mode" picture --group ania-piotr
+     "<repo>/bin/run-mode" picture --group ania-piotr
      ```
 
-     Quote the path: it contains spaces. The wrapper needs no `cd` and no venv
+     `<repo>` is the absolute path of the clone the launchd bot runs from on the Mac mini
+     (after LAG-1215: the deploy clone outside the vault, not the vault copy).
+     Quote the path if it contains spaces. The wrapper needs no `cd` and no venv
      activation.
 4. Close the editor. Run it once with the ▶ button to test.
 
@@ -45,11 +47,13 @@ schedule. The script is the stable command: it finds the repo, activates the ven
 - Mode name: `picture`
 - Script: `".../bin/run-mode" picture --group ania-piotr`
 - Suggested cadence: once a day, at a time the group will see it (e.g. 18:00).
-- One run = one generated picture + three telc questions + Work button. Gemini charges
-  roughly $0.04 per picture; the picture call is logged as `llm_calls` job `image`.
-- `min_minutes_between_runs = 60` in `[modes.picture]`: a second trigger inside the
-  window (a manual test plus the automation) exits 0 without building or posting. Set it
-  lower if you want to test twice in an hour.
+- One run = one picture from `[modes.picture] source` + three telc questions + Work
+  button. `source = "generated"` writes the scene prompt (LLM) and draws the picture —
+  Gemini charges roughly $0.04 per picture, logged as `llm_calls` job `image`;
+  `source = "folder"` posts a stored picture from `pictures/`, no LLM, no cost.
+- No dedupe by default (off live 2026-12-12): every run posts. To make a second trigger
+  inside a window (a manual test plus the automation) exit 0 without posting, set
+  `min_minutes_between_runs = <minutes>` in `[modes.picture]`.
 - `--dry-run` prints the scene prompt and questions without buying an image; the guard
   never blocks a dry run.
 
@@ -70,12 +74,24 @@ schedule. The script is the stable command: it finds the repo, activates the ven
 ```bash
 bin/run-mode picture --group ania-piotr --dry-run
 bin/run-mode flashcards --group ania-piotr --dry-run
-tail -f logs/babciobot.log      # every run writes timestamped lines here
+tail -f logs/run-mode.log       # every run writes timestamped lines here (LAG-1222)
 ```
 
 A failed run exits 1 and posts one short failure line to the group, so a broken schedule
 is visible. A mode switched off in config exits 0 and does nothing, so a Shortcut can
 stay installed while muted.
+
+## Heartbeat
+
+- Mode name: `heartbeat`. Script: `"<repo>/bin/run-mode" heartbeat --group ania-piotr`
+- Cadence: once a week (e.g. Monday 09:00). Posts the number of materials in the last 7
+  days and the time of the last one (UTC). Stores no material, no Work button.
+
+## Next: launchd instead of Shortcuts (LAG-1220)
+
+Shortcuts schedules are not in git and need the logged-in GUI session. LAG-1220 moves
+the schedule into `config.toml` and renders one launchd calendar job per mode. Until it
+lands, use the steps above.
 
 ## If Shortcuts automations are unreliable
 

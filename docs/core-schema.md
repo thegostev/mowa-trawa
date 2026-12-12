@@ -46,6 +46,10 @@ A lower stamp with **no path** (a missing step) is refused, because
   added. Change a table later with a new step, never by editing an old one.
 - Every `SCHEMA_VERSION` bump needs its step; `test_every_version_bump_has_a_migration_step`
   fails otherwise.
+- Drift guard: `tests/unit/test_schema_drift.py` builds one DB from the frozen v3 DDL
+  (`tests/unit/fixtures/schema_v3.sql`) plus every step, and one fresh DB from `schema.py`,
+  then compares columns, indexes and foreign keys table by table. Editing a table in
+  `schema.py` without a step fails it. Never edit the v3 snapshot.
 - Steps that exist: `3 -> 4` (create `error_reports` and its two indexes; additive) and
   `4 -> 5` (add `materials.group_slug`, defaulting old rows to `''`; additive).
 - The forward guard stays: a stale copy of the bot (an old launchd job that did not get

@@ -1,8 +1,8 @@
 # Training plugin idea bank
 
 Each idea names the telc task format it targets (see `../prd/telc-areas.md`). Size rule:
-one item 2-10 min on a phone. Status: MVP / next / idea. Older input: the 2026-08 idea
-championship in the vault (`ideas/Idea bank.md`), writing-heavy and built for the state exam.
+one item 2-10 min on a phone. Status: live / MVP / next / idea (state 2026-12-12). Older input: the 2026-08 idea
+championship, archived in the vault (`5- Arkiv/MowaTrawa/ideas/Idea bank.md`), writing-heavy and built for the state exam.
 
 ## Oral 2 - presentation (rank 1)
 
@@ -26,14 +26,14 @@ championship in the vault (`ideas/Idea bank.md`), writing-heavy and built for th
 
 | Idea | Status | How it works |
 | --- | --- | --- |
-| Picture | next | Generated picture + telc-style questions (describe, own experience, opinion); voice answer; feedback + speech numbers + pronunciation hint |
+| Picture | live | Generated picture + telc-style questions (describe, own experience, opinion); voice answer; feedback + speech numbers + pronunciation hint |
 | 60-second describe | idea | Same picture, only "describe it" in 60 s, speech numbers in focus |
 
 ## Oral language criteria (rank 4)
 
 | Idea | Status | How it works |
 | --- | --- | --- |
-| Three-sentence flashcards | MVP | 3 Ukrainian sentences (2-6 words), Polish in spoilers, say it out loud, tap to check; Work button for doubts |
+| Three-sentence flashcards | live | 3 Ukrainian sentences (2-6 words), Polish in spoilers, say it out loud, tap to check; Work button for doubts |
 | Shadowing | idea | Bot sends a short Polish voice clip (needs TTS); learner repeats; speech numbers compared |
 | Filler cleanup | idea | Weekly view of the learner's filler and pause numbers with one tip |
 | Verb + case chunks | idea | Flashcards built on the places where Polish and Ukrainian verbs take different endings |
@@ -66,6 +66,6 @@ championship in the vault (`ideas/Idea bank.md`), writing-heavy and built for th
 
 | Idea | Status | How it works |
 | --- | --- | --- |
-| Heartbeat | MVP | Weekly liveness + streak |
+| Heartbeat | live | Weekly liveness; streak not stored yet (LAG-1209) |
 | Diagnostic mock | idea | One short run per task format; gives the weakness half of the area ranking |
 | Error ledger | idea | Learner errors from talks become new flashcards (separate from the flagged set) |

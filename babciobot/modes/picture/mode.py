@@ -1,4 +1,8 @@
-"""The picture mode (telc oral 1): one generated scene, three questions, one talk.
+"""The picture mode (telc oral 1): one picture, three questions, one talk.
+
+``[modes.picture] source`` picks where the picture comes from: ``"generated"`` (below) or
+``"folder"``, which posts a stored picture with its own description as the answer key and
+never calls the LLM or the image provider (see :mod:`babciobot.modes.picture.folder`).
 
 One run writes a scene prompt with the ``picture_scene`` LLM job, generates the picture
 (LAG-1176), and returns the caption with the three telc questions. The scene prompt is
@@ -13,18 +17,24 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Protocol
 
-from babciobot.config import Config
+from babciobot.config import Config, ConfigError
 from babciobot.images import ImageProvider, make_image_provider
 from babciobot.llm.client import LLMClient
 from babciobot.materials.models import Material, Talk
 from babciobot.modes.base import MaterialDraft, ModeContext
+from babciobot.modes.picture.folder import pick_unused, read_used, used_key
 from babciobot.modes.picture.prompts import SCENE_PROMPT, read_prompt
 from babciobot.modes.picture.schemas import ScenePrompt
 
 MODE_NAME = "picture"
 SCENE_JOB = "picture_scene"
+SOURCE_GENERATED = "generated"
+SOURCE_FOLDER = "folder"
+SOURCES = (SOURCE_GENERATED, SOURCE_FOLDER)
+DEFAULT_FOLDER = "pictures"
 
 CAPTION_HEADER = "🖼 Oral 1 - obrazek"
 QUESTIONS = (
@@ -39,9 +49,9 @@ CAPTION = (
 )
 
 BRIEF_HEADER = (
-    "The learner saw a picture generated from a scene prompt, with the telc oral-1 "
-    "questions below. Compare the learner's Polish answer against the scene prompt (people, "
-    "place, action, visible details), not against the image itself."
+    "The learner saw a picture, with the telc oral-1 questions below. Compare the "
+    "learner's Polish answer against the scene description (people, place, action, "
+    "visible details), not against the image itself."
 )
 
 
@@ -65,20 +75,32 @@ ImageFactory = Callable[[Config], ImageProvider]
 
 @dataclass(frozen=True)
 class PictureSettings:
-    """The ``[modes.picture]`` knobs, with the scene model resolved."""
+    """The ``[modes.picture]`` knobs: picture source, folder, and scene model."""
 
     scene_model: str
+    source: str = SOURCE_GENERATED
+    folder: Path = Path(DEFAULT_FOLDER)
 
     @classmethod
     def from_config(cls, config: Config) -> PictureSettings:
-        """Read ``scene_model``, falling back to ``[models] picture_scene``.
+        """Read ``source`` and ``folder``; resolve ``scene_model`` for the generated source.
 
         Raises:
-            ConfigError: if neither the mode table nor ``[models]`` names a model.
+            ConfigError: if ``source`` is unknown, or the generated source has no model.
         """
         raw = config.mode_config(MODE_NAME).settings
+        source = str(raw.get("source") or SOURCE_GENERATED).strip().lower()
+        if source not in SOURCES:
+            raise ConfigError(
+                f"Bad [modes.picture] source {source!r}: use one of {', '.join(SOURCES)}."
+            )
+        folder = Path(str(raw.get("folder") or DEFAULT_FOLDER)).expanduser()
+        if not folder.is_absolute():
+            folder = config.repo_root / folder
         model = str(raw.get("scene_model") or "").strip()
-        return cls(scene_model=model or config.model_for(SCENE_JOB))
+        if source == SOURCE_GENERATED:
+            model = model or config.model_for(SCENE_JOB)
+        return cls(scene_model=model, source=source, folder=folder)
 
 
 class PictureMode:
@@ -106,6 +128,8 @@ class PictureMode:
         A dry run keeps the prompt and questions in the draft but skips the image call.
         """
         settings = PictureSettings.from_config(ctx.config)
+        if settings.source == SOURCE_FOLDER:
+            return self._from_folder(ctx, settings)
         template = read_prompt(ctx.repo_root, SCENE_PROMPT)
         scene = self._scene_prompt(ctx.config, settings, template)
         prompt = scene.prompt.strip()
@@ -119,6 +143,18 @@ class PictureMode:
             text=CAPTION,
             answer_key=prompt,
             photo=image.image_bytes,
+        )
+
+    def _from_folder(self, ctx: ModeContext, settings: PictureSettings) -> MaterialDraft:
+        """Pick this group's next unused stored picture; storing the draft marks it used."""
+        used = read_used(ctx.config, MODE_NAME, ctx.group_slug)
+        picture = pick_unused(settings.folder, used, group_slug=ctx.group_slug)
+        return MaterialDraft(
+            mode=self.name,
+            text=CAPTION,
+            answer_key=picture.description,
+            elements=(used_key(picture.name),),
+            photo=picture.image_bytes,
         )
 
     def _scene_prompt(
@@ -150,9 +186,9 @@ class PictureMode:
         if questions:
             lines.append(f"\nQuestions:\n{questions}")
         if scene:
-            lines.append(f"\nScene prompt (English):\n{scene}")
+            lines.append(f"\nScene description (English):\n{scene}")
         else:
-            lines.append("\nThis material has no scene prompt.")
+            lines.append("\nThis material has no scene prompt or description.")
         return "\n".join(lines)
 
 

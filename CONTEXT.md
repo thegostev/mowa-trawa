@@ -24,11 +24,8 @@ the user with buttons, like filling a cart. Reconfigurable. Not built; see the P
 
 **DM** - a private chat between one learner and the bot. Where coaching talk happens.
 
-**Streak** - per learner, the count of days in a row at yellow tier or better. Two
-independent streaks, shown in the group. Not stored yet.
-
-**Anchor time** - a learner's daily wall-clock time with an explicit timezone. A config
-value, not a database column.
+**Streak** - per learner, the count of days in a row with at least one finished item.
+Planned for the heartbeat (LAG-1209); not stored yet.
 
 ## Core objects
 
@@ -50,11 +47,11 @@ and closes it then, and never sends on its own. Tapping the Work button on an ol
 material again reopens that talk with its full history. There is no "latest material"
 fallback.
 
-**Free chat** - a coaching talk with no material (`material_id` NULL). The coach answers
-with the persona and that talk's recent turns; the idle and reopen rules are the same as
-for any talk.
+**Free chat** - (planned, LAG-1195) a coaching talk with no material. Needs
+`talks.material_id` to become nullable (today it is NOT NULL). Until then a DM with no open
+talk gets a nudge to the Work button.
 
-**Ask on return** - a plain DM with no open talk, when a previous material talk exists,
+**Ask on return** - (planned, LAG-1195) a plain DM with no open talk, when a previous material talk exists,
 gets two buttons: "Продовжити: <material>" (reopen the latest talk) and "Поговорити з
 тренером" (free chat). Her message is kept and answered in the chosen path once she taps.
 With no previous material talk, the DM goes straight to free chat.
@@ -63,15 +60,21 @@ With no previous material talk, the DM goes straight to free chat.
 is the code word. A learning activity with its own script, config section and folder under
 `babciobot/modes/`. Every mode gives `build` (make a material), `on_reply` (answer without
 the LLM) and `coach_brief` (how the coach shows its material and answer key). Shipped:
-flashcards, picture (describe a generated scene; text answers until the voice issue
-lands), heartbeat. Planned: presentation (telc oral presentation practice), teach
-(explain one concept; not defined yet).
+flashcards, picture (describe a generated or stored scene; voice or text answers), heartbeat, and
+`template` (a stand-in for new modes). Next: presentation (oral 2, LAG-1178), then
+discussion (oral 3). Teach mode is parked (not in PRD 0001).
 
 **Mode run** - one execution of a mode script, started by the outside scheduler. Produces
 one training material, posts it, exits. Exception: heartbeat makes no training material.
 
 **Answer key** - what the learner should have said, stored with the training material so
-the coach can compare. For picture mode it is the scene prompt itself.
+the coach can compare. For picture mode it is the scene prompt itself, or, with the folder
+source, the picture's same-name `.txt` description.
+
+**Picture source** - where picture mode gets its picture: `generated` (LLM scene prompt
+plus image provider) or `folder` (a stored picture from `pictures/`). One config toggle,
+`[modes.picture] source`. A stored picture is used once per group: the material's
+elements carry `picture:<file name>`, so the materials table is the used-list.
 
 **Three-sentence flashcards** - one training material with three short sentences, 2-6
 words each, shown in Ukrainian; the Polish translation of each is spoiler-hidden. Each
@@ -104,14 +107,17 @@ goes through `coach.reply()`; modes never call the LLM in a talk. Material data 
 writing e-mail, oral 1 picture, oral 2 presentation, oral 3 discussion. Every training
 plugin targets one task format (or feeds the language criteria of all of them).
 
-**Voice answer** - a drill sent as a Telegram voice note, at most 3 minutes. The main input
-of the product.
+**Voice answer** - a drill sent as a Telegram voice note, at most 3 minutes
+(`[speech] max_seconds`). The main input of the product. Pipeline (ADR 0004): ffmpeg to
+WAV, transcript and word timestamps from Superwhisper's `Mowa` mode (Scribe, Polish, AI
+off), speech numbers in code, pronunciation hint from Gemini, all handed to the coach.
 
 **Speech numbers** - words per minute, pauses over 1 s and filler count, computed from the
 word timestamps of a voice answer. Facts, not model opinion.
 
-**Pronunciation hint** - a note on how a voice answer sounds, from an audio-capable model.
-Always shown as a hint, never as a score.
+**Pronunciation hint** - a note on how a voice answer sounds, from Gemini audio input
+(`pronunciation` LLM job). Shown as a hint in its own message, never as a score. If it
+fails, the feedback goes out without it.
 
 **B2 line** - in the coach's improved version of an answer, one extra line saying the same
 idea at B2. Tasks stay at B1.
@@ -123,7 +129,8 @@ its own prompt and response schema. Logged in `llm_calls`.
 
 **Correction** - a fix to one Polish sentence, returned by the `correction` LLM job.
 
-**Learner command** - a short Polish slash command, DM only, Latin letters only (Telegram
+**Learner command** - (built: `/zglos`; the others planned in LAG-1196, LAG-1197) a short
+Polish slash command, DM only, Latin letters only (Telegram
 does not allow `ł`, `ś`): `/dalej` next item, `/zglos <reason>` report that the bot's Polish was wrong (any
 time, in a talk or not; goes to the flagged set), `/koniec`
 close the open talk now, `/pomoc` list the commands. `/chuj` is a hidden easter egg - one
@@ -150,10 +157,13 @@ Telegram. One-shot `Bot`, no polling.
 `https://t.me/<bot_username>?start=m<material_id>` that opens or reopens the coaching talk
 for one material.
 
-**Scheduler** - whatever starts mode scripts: Apple Shortcuts on the always-on Mac
-(ADR 0001). Outside the bot.
+**Scheduler** - whatever starts mode scripts: Apple Shortcuts on the always-on Mac mini
+today (ADR 0001); launchd calendar jobs from `config.toml` are planned (LAG-1220). Always
+outside the bot.
 
-**Heartbeat** - a mode run that reports liveness and the week's streak to the group.
+**Heartbeat** - a weekly mode run that posts liveness to the group: materials posted in
+the last 7 days and the time of the last one. Stores no material. Streak comes later
+(LAG-1209).
 
 ## Storage
 
@@ -178,3 +188,6 @@ Do not use in new code:
   `sessions` table, `docs/session-state-machine.md` and `tests/unit/test_session.py` were
   removed by LAG-1168. Do not bring them back.
 - **"card loop"**, **"seam"** - old generic hooks; modes replace them.
+- **"anchor time"** - a per-learner daily slot from the JobQueue design. Dropped with
+  LAG-1168: modes run from the outside scheduler and config carries no anchor times.
+- **"Discuss button"** - the first label of the Work button. Use Work button (Заряджай).
