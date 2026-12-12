@@ -503,3 +503,47 @@ def test_talk_idle_minutes_rejects_non_positive_or_non_integer(tmp_path, bad):
 def test_real_config_example_ships_the_idle_window():
     cfg = load_config(REPO_CONFIG, load_secrets=False)
     assert cfg.coach.talk_idle_minutes == 60
+
+
+# --- the per-job fallback table (LAG-1199) -------------------------------------------
+
+_BASE = (
+    "[llm]\nbase_url='x'\ntimeout_seconds=1\nmax_retries=0\nretry_backoff_seconds=0.0\n"
+    "[storage]\ndb_path='x.db'\n"
+)
+
+
+def test_fallback_table_is_parsed(tmp_path):
+    """``[models.fallback]`` resolves per job, with ``default`` covering the rest."""
+    path = _write(
+        tmp_path / "c.toml",
+        _BASE + '[models]\ndefault="a"\ncorrection="b"\n\n'
+        '[models.fallback]\ndefault="z"\ncorrection="y"\n',
+    )
+    cfg = load_config(path, load_secrets=False)
+    assert cfg.model_fallbacks == {"default": "z", "correction": "y"}
+    assert cfg.fallback_model_for("correction") == "y"
+    assert cfg.fallback_model_for("grading") == "z"  # unnamed jobs take the default
+    # The sub-table stays out of the flat primary table.
+    assert cfg.models == {"default": "a", "correction": "b"}
+    assert cfg.model_for("correction") == "b"
+
+
+def test_missing_fallback_table_means_no_fallback(tmp_path):
+    """The pre-LAG-1199 config stays valid: no fallback, ``model_for`` unchanged."""
+    path = _write(tmp_path / "c.toml", _BASE + '[models]\ndefault="a"\n')
+    cfg = load_config(path, load_secrets=False)
+    assert cfg.model_fallbacks == {}
+    assert cfg.fallback_model_for("correction") is None
+
+
+def test_non_string_fallback_value_raises(tmp_path):
+    path = _write(tmp_path / "c.toml", _BASE + '[models]\ndefault="a"\n\n[models.fallback]\ndefault=3\n')
+    with pytest.raises(ConfigError, match="model id string"):
+        load_config(path, load_secrets=False)
+
+
+def test_fallback_that_is_not_a_table_raises(tmp_path):
+    path = _write(tmp_path / "c.toml", _BASE + '[models]\ndefault="a"\nfallback="gemma4:31b"\n')
+    with pytest.raises(ConfigError, match="must be a table"):
+        load_config(path, load_secrets=False)

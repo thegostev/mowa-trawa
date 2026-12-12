@@ -7,6 +7,8 @@ and no real API key are needed.
 from __future__ import annotations
 
 import json
+import logging
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -235,4 +237,107 @@ def test_messages_without_a_user_turn_are_refused_before_any_call(tmp_config):
     with pytest.raises(LlmClientError, match="user message"):
         client.complete_json("correction", [{"role": "system", "content": "x"}], Correction)
     assert client._client.chat.completions.calls == []
+    client.close()
+
+
+# --- the per-job fallback (LAG-1199) -------------------------------------------------
+
+
+def _with_fallback(cfg, fallbacks):
+    """Return a config whose ``[models.fallback]`` table says ``fallbacks``."""
+    return replace(cfg, model_fallbacks=fallbacks)
+
+
+def test_primary_ok_never_touches_the_fallback(tmp_config):
+    """A healthy primary answers on attempt 1; the fallback model is never called."""
+    log = LlmCallsLog(tmp_config.storage.db_path)
+    config = _with_fallback(tmp_config, {"correction": "fallback-model"})
+    client, _ = _client(config, [("primary answered", _Usage(1, 1, 2))], log)
+    result = client.complete("correction", [{"role": "user", "content": "x"}])
+    assert result == "primary answered"
+    assert [call[0] for call in client._client.chat.completions.calls] == ["fake-model"]
+    client.close()
+
+
+def test_retired_model_falls_back_once_and_records_both(tmp_config, caplog):
+    """404 on the primary: exactly one call to the fallback, and llm_calls shows both."""
+    log = LlmCallsLog(tmp_config.storage.db_path)
+    config = _with_fallback(tmp_config, {"correction": "fallback-model"})
+    client, _ = _client(config, [_FakeNotFound(), ("fallback answered", _Usage(1, 1, 2))], log)
+    with caplog.at_level(logging.WARNING):
+        result = client.complete("correction", [{"role": "user", "content": "x"}])
+    assert result == "fallback answered"
+    calls = client._client.chat.completions.calls
+    assert [call[0] for call in calls] == ["fake-model", "fallback-model"]
+    rows = log.recent(2)  # newest first
+    assert [(r["model"], r["status"]) for r in rows] == [
+        ("fallback-model", "ok"),
+        ("fake-model", "error"),
+    ]
+    assert rows[0]["attempt"] == 1  # the fallback is tried exactly once
+    assert "trying fallback fallback-model once" in caplog.text
+    client.close()
+
+
+def test_bad_json_after_retries_falls_back(tmp_config):
+    """The primary exhausted its JSON retries: the fallback's first reply validates."""
+    log = LlmCallsLog(tmp_config.storage.db_path)
+    config = _with_fallback(tmp_config, {"correction": "fallback-model"})
+    good = json.dumps({"corrected": "ok", "explanation": "fixed"})
+    client, _ = _client(config, ["nope", "still nope", good], log)
+    result = client.complete_json("correction", [{"role": "user", "content": "x"}], Correction)
+    assert isinstance(result, Correction)
+    rows = list(reversed(log.recent(3)))
+    assert [(r["model"], r["status"]) for r in rows] == [
+        ("fake-model", "error"),
+        ("fake-model", "error"),
+        ("fallback-model", "ok"),
+    ]
+    client.close()
+
+
+def test_transport_exhaustion_falls_back(tmp_config):
+    """Timeouts on every primary attempt: the fallback rescues the call."""
+    log = LlmCallsLog(tmp_config.storage.db_path)
+    config = _with_fallback(tmp_config, {"correction": "fallback-model"})
+    client, _ = _client(config, [_FakeTimeout(), _FakeTimeout(), "rescued"], log)
+    result = client.complete("correction", [{"role": "user", "content": "x"}])
+    assert result == "rescued"
+    assert log.count() == 3
+    assert log.recent(1)[0]["model"] == "fallback-model"
+    client.close()
+
+
+def test_both_models_failing_raises_the_primary_error(tmp_config):
+    """If the fallback fails too, the original error surfaces: it names the broken id."""
+    log = LlmCallsLog(tmp_config.storage.db_path)
+    config = _with_fallback(tmp_config, {"correction": "fallback-model"})
+    client, _ = _client(config, [_FakeNotFound(), _FakeNotFound()], log)
+    with pytest.raises(ModelNotAvailable, match="fake-model"):
+        client.complete("correction", [{"role": "user", "content": "x"}])
+    assert log.count() == 2
+    client.close()
+
+
+def test_auth_failure_does_not_fall_back(tmp_config):
+    """A bad key fails for every model: the second call would only burn quota."""
+    log = LlmCallsLog(tmp_config.storage.db_path)
+    config = _with_fallback(tmp_config, {"correction": "fallback-model"})
+    client, _ = _client(config, [_FakeAuth()], log)
+    with pytest.raises(AuthError):
+        client.complete("correction", [{"role": "user", "content": "x"}])
+    assert client._client.chat.completions.calls == [
+        ("fake-model", [{"role": "user", "content": "x"}])
+    ]
+    client.close()
+
+
+def test_fallback_equal_to_the_primary_is_not_called(tmp_config):
+    """Pointing the fallback at the primary is a config slip, not a second attempt."""
+    log = LlmCallsLog(tmp_config.storage.db_path)
+    config = _with_fallback(tmp_config, {"correction": "fake-model"})
+    client, _ = _client(config, [_FakeNotFound()], log)
+    with pytest.raises(ModelNotAvailable):
+        client.complete("correction", [{"role": "user", "content": "x"}])
+    assert len(client._client.chat.completions.calls) == 1
     client.close()

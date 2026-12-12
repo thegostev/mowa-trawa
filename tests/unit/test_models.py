@@ -18,6 +18,7 @@ from babciobot.bot.app import log_models
 from babciobot.bot.status import collect_status
 from babciobot.config import Config, ModeConfig
 from babciobot.llm import ModelCheck, check_models, configured_models
+from babciobot.llm.models import log_model_check
 
 
 def _serving(*models: str):
@@ -208,3 +209,37 @@ def test_collect_status_never_raises_on_the_model_check(
     )
 
     assert isinstance(report.model_check, ModelCheck)
+
+
+def test_fallback_ids_are_checked_too(tmp_config: Config) -> None:
+    """A fallback the endpoint does not serve is missing exactly like a primary (LAG-1199)."""
+    config = replace(tmp_config, model_fallbacks={"correction": "fallback-model"})
+    wanted = configured_models(config)
+    assert wanted["models.fallback.correction"] == "fallback-model"
+
+    check = check_models(config, lister=_serving("fake-model", "fake-grader"))
+    assert not check.ok
+    assert check.missing == ("fallback-model",)
+
+
+def test_a_served_fallback_keeps_the_check_ok(tmp_config: Config) -> None:
+    """Primaries and fallbacks both served: the check is ok and names no missing id."""
+    config = replace(
+        tmp_config,
+        model_fallbacks={"correction": "fake-fallback", "grading": "fake-fallback"},
+    )
+    check = check_models(
+        config, lister=_serving("fake-model", "fake-grader", "fake-fallback")
+    )
+    assert check.ok
+    assert check.missing == ()
+    assert check.knows("fake-fallback") is True
+
+
+def test_startup_logs_a_missing_fallback_by_its_config_line(tmp_config: Config, caplog) -> None:
+    """The loud start-up line points at ``models.fallback.<job>``, not just the id."""
+    config = replace(tmp_config, model_fallbacks={"correction": "fallback-model"})
+    with caplog.at_level(logging.WARNING):
+        log_model_check(config, check_models(config, lister=_serving("fake-model", "fake-grader")))
+    errors = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
+    assert any("models.fallback.correction = fallback-model is MISSING" in line for line in errors)

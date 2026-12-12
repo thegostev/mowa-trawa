@@ -13,6 +13,7 @@ from babciobot.llm.client import (
     LLMClient,
     LlmClientError,
     ModelNotAvailable,
+    TransportError,
 )
 from babciobot.llm.logging import LlmCallsLog
 from babciobot.llm.models import ModelCheck, check_models, configured_models
@@ -24,6 +25,7 @@ __all__ = [
     "Correction",
     "LlmClientError",
     "ModelNotAvailable",
+    "TransportError",
     "AuthError",
     "JobNotConfigured",
     "BadJsonResponse",

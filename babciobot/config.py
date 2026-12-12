@@ -266,6 +266,7 @@ class Config:
     logs: LogConfig
     chats: ChatsConfig
     models: dict[str, str] = field(default_factory=dict)
+    model_fallbacks: dict[str, str] = field(default_factory=dict)
     learners: dict[str, LearnerConfig] = field(default_factory=dict)
     images: ImagesConfig = field(default_factory=ImagesConfig)
     speech: SpeechConfig = field(default_factory=SpeechConfig)
@@ -296,6 +297,14 @@ class Config:
             f"No model configured for job {job!r} and no [models] default set. "
             f"Add a [models] line in config.toml. Known jobs: {known}."
         )
+
+    def fallback_model_for(self, job: str) -> str | None:
+        """Return the fallback model for a job, or None when no fallback is configured.
+
+        Resolves ``[models.fallback]`` like ``[models]`` resolves primaries: the job's own
+        entry first, then ``default``.
+        """
+        return self.model_fallbacks.get(job) or self.model_fallbacks.get("default")
 
     def mode_config(self, name: str) -> ModeConfig:
         """Return one mode's config, defaulting to enabled when it has no table."""
@@ -798,6 +807,31 @@ def _parse_modes(raw: dict[str, object]) -> dict[str, ModeConfig]:
     return modes
 
 
+def _parse_model_fallbacks(raw: object) -> dict[str, str]:
+    """Build the fallback table from the ``[models.fallback]`` sub-table (LAG-1199).
+
+    The bot has no fallback without this table, which is the valid pre-LAG-1199 state.
+
+    Raises:
+        ConfigError: if the entry is not a table, or a value is not a string-ish scalar.
+    """
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ConfigError(
+            "[models.fallback] must be a table of job = fallback model id, "
+            "e.g. [models.fallback] / default = \"gemma4:31b\"."
+        )
+    fallbacks: dict[str, str] = {}
+    for job, value in raw.items():
+        if not isinstance(value, str):
+            raise ConfigError(
+                f"[models.fallback.{job}] must be a model id string, got {value!r}."
+            )
+        fallbacks[str(job)] = value
+    return fallbacks
+
+
 def load_config(
     path: str | Path = "config.toml",
     *,
@@ -852,7 +886,15 @@ def load_config(
         db_path = repo_root / db_path
     storage = StorageConfig(db_path=db_path)
 
-    models = {str(k): str(v) for k, v in raw.get("models", {}).items()}
+    raw_models = raw.get("models", {})
+    # [models.fallback] (LAG-1199) is a sub-table inside [models]; TOML delivers it as a
+    # nested dict, so it is pulled out before the flat job -> model id mapping is built.
+    model_fallbacks = _parse_model_fallbacks(raw_models.get("fallback"))
+    models = {
+        str(job): str(model)
+        for job, model in raw_models.items()
+        if job != "fallback"
+    }
 
     telegram = _parse_telegram(raw.get("telegram", {}))
     logs = _parse_logs(raw.get("logs", {}), repo_root)
@@ -877,6 +919,7 @@ def load_config(
         logs=logs,
         chats=chats,
         models=models,
+        model_fallbacks=model_fallbacks,
         learners=learners,
         images=images,
         speech=speech,

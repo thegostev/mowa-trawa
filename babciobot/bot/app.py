@@ -123,7 +123,8 @@ def log_models(config: Config, *, lister: Callable[[], tuple[str, ...]] | None =
     the bot goes on with the config as written.
 
     Args:
-        config: Loaded config; ``[models]`` and the mode model overrides are checked.
+        config: Loaded config; ``[models]``, their ``[models.fallback]`` ids (LAG-1199)
+            and the mode model overrides are checked.
         lister: Injectable model-list reader (tests pass a fake).
     """
     log_model_check(config, check_models(config, lister=lister))

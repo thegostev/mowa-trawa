@@ -9,15 +9,14 @@ Two rules shape this module:
 
 * **The list call never crashes the caller.** A missing key, no network, a slow endpoint:
   the run is logged and the process goes on. An unknown model list is not a reason to stop
-  teaching; a retired model is not a reason either, until LAG-1199 gives each job a
-  fallback.
+  teaching; a retired model is not a reason either, because LAG-1199 gives each job a
+  fallback that only fires on a failing call.
 * **It is a report, not an enforcement.** A model missing from the list is reported loudly
-  and in ``/status``; nothing here replaces a model id — that is the human's call, and the
-  fallback arrives with LAG-1199.
+  and in ``/status``; nothing here replaces a model id — that is the human's call.
 
-The comparison covers every id the config can actually send: each ``[models]`` entry and
-the per-mode overrides that win over them (``writer_model``, ``checker_model``,
-``scene_model``).
+The comparison covers every id the config can actually send: each ``[models]`` entry, its
+``[models.fallback]`` counterpart (LAG-1199) and the per-mode overrides that win over them
+(``writer_model``, ``checker_model``, ``scene_model``).
 """
 
 from __future__ import annotations
@@ -75,13 +74,16 @@ class ModelCheck:
 def configured_models(config: Config) -> dict[str, str]:
     """Return every model id the config can send, keyed by where it is set.
 
-    Keys read like ``models.correction`` or ``modes.flashcards.checker_model``, so a log
-    line or a ``/status`` row names the table to edit when the id is gone.
+    Keys read like ``models.correction``, ``models.fallback.default`` or
+    ``modes.flashcards.checker_model``, so a log line or a ``/status`` row names the table
+    to edit when the id is gone.
 
     Args:
         config: Loaded config; ``modes`` already carries any group overrides.
     """
     wanted = {f"models.{job}": model for job, model in config.models.items()}
+    for job, model in sorted(config.model_fallbacks.items()):
+        wanted[f"models.fallback.{job}"] = model
     for name, mode in sorted(config.modes.items()):
         for key in MODE_MODEL_KEYS:
             value = mode.settings.get(key)

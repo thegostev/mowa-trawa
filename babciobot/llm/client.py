@@ -10,6 +10,9 @@ Wraps the OpenAI-compatible API (Ollama Cloud by default). Design points, all fr
 * Ollama Cloud has no structured-output support, so ``complete_json`` asks for JSON in the
   prompt and validates with a Pydantic model client-side, retrying once on a bad response.
 * Cloud models get retired, so ``NotFoundError`` is mapped to a clear ``ModelNotAvailable``.
+* When the primary fails with a transport error, a retired model, or bad JSON after
+  retries, the job's fallback model (``[models.fallback]``, LAG-1199) is tried exactly
+  once, and which model answered is visible in ``llm_calls``.
 * Every attempt (success or failure) is written to the ``llm_calls`` log with tokens,
   latency, and status — cost and slowness stay visible later.
 """
@@ -17,6 +20,7 @@ Wraps the OpenAI-compatible API (Ollama Cloud by default). Design points, all fr
 from __future__ import annotations
 
 import json
+import logging
 import time
 from typing import Any, TypeVar
 
@@ -25,6 +29,8 @@ from pydantic import BaseModel, ValidationError
 
 from babciobot.config import Config, get_api_key
 from babciobot.llm.logging import LlmCallsLog
+
+log = logging.getLogger(__name__)
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -55,6 +61,10 @@ class JobNotConfigured(LlmClientError):
 
 class BadJsonResponse(LlmClientError):
     """The model response could not be parsed as JSON for the schema after retries."""
+
+
+class TransportError(LlmClientError):
+    """A transport failure exhausted its retries (timeout, connection, rate limit)."""
 
 
 def _strip_fences(text: str) -> str:
@@ -103,7 +113,7 @@ def _require_user_turn(job: str, messages: list[dict[str, str]]) -> None:
 
 
 class LLMClient:
-    """Config-driven OpenAI-compatible LLM client with retry + per-attempt logging.
+    """Config-driven OpenAI-compatible LLM client with retry, fallback and per-attempt log.
 
     Args:
         config: Loaded ``Config``.
@@ -145,7 +155,11 @@ class LLMClient:
         *,
         model: str | None = None,
     ) -> str:
-        """Run a completion for ``job`` and return the raw text content."""
+        """Run a completion for ``job`` and return the raw text content.
+
+        Falls back to the job's configured fallback model once when the primary fails
+        with a transport error, a retired model, or bad JSON after retries (LAG-1199).
+        """
         return self._complete(job, messages, model=model, parse=lambda c: c)
 
     def complete_json(
@@ -160,7 +174,7 @@ class LLMClient:
 
         Appends a prompt instruction to emit JSON matching ``schema_model``'s schema, then
         parses and validates the response. Retries once (per ``max_retries``) on a
-        transport failure or a parse/validation failure.
+        transport failure or a parse/validation failure, then falls back once.
         """
         instruction = _json_instruction(schema_model)
         full_messages = list(messages) + [{"role": "system", "content": instruction}]
@@ -187,10 +201,77 @@ class LLMClient:
         model: str | None,
         parse: Any,
     ) -> Any:
+        """Run the job on its primary model, then once on the fallback if it failed.
+
+        The fallback fires when the primary failed with a transport error, a retired
+        model (404), or bad JSON after the primary's retries (LAG-1199). Auth failures
+        and caller mistakes (no user turn, unknown job) are not fallback territory: a
+        different model answers none of those. The fallback is tried exactly once, and if
+        it fails too, the *primary* error is raised so the message keeps pointing at the
+        config id that needs fixing. Which model answered is visible in ``llm_calls`` —
+        every attempt row carries its own model id.
+        """
         _require_user_turn(job, messages)
-        model_id = self._resolve_model(job, model)
-        max_attempts = self.max_retries + 1
-        for attempt in range(1, max_attempts + 1):
+        primary = self._resolve_model(job, model)
+        try:
+            return self._run_model_attempts(
+                job, messages, primary, parse, attempts=self.max_retries + 1
+            )
+        except (ModelNotAvailable, BadJsonResponse, TransportError) as exc:
+            return self._fallback_or_raise(job, messages, primary, parse, exc)
+
+    def _fallback_or_raise(
+        self,
+        job: str,
+        messages: list[dict[str, str]],
+        primary: str,
+        parse: Any,
+        exc: LlmClientError,
+    ) -> Any:
+        """Try the job's fallback model once; on any failure re-raise the primary error."""
+        fallback = self.config.fallback_model_for(job)
+        if fallback is None or fallback == primary:
+            raise exc
+        log.warning(
+            "job %s: primary model %s failed (%s: %s); trying fallback %s once",
+            job,
+            primary,
+            type(exc).__name__,
+            exc,
+            fallback,
+        )
+        try:
+            return self._run_model_attempts(job, messages, fallback, parse, attempts=1)
+        except Exception as fallback_exc:  # noqa: BLE001 - every failure ends in the raise
+            log.error(
+                "job %s: fallback model %s also failed (%s: %s); raising the primary "
+                "error so the config line to fix is named",
+                job,
+                fallback,
+                type(fallback_exc).__name__,
+                fallback_exc,
+            )
+            raise exc from fallback_exc
+
+    def _run_model_attempts(
+        self,
+        job: str,
+        messages: list[dict[str, str]],
+        model_id: str,
+        parse: Any,
+        *,
+        attempts: int,
+    ) -> Any:
+        """Call one model up to ``attempts`` times and return the parsed result.
+
+        Raises:
+            ModelNotAvailable: the endpoint does not serve ``model_id`` (404). Not retried.
+            AuthError: authentication failed. Not retried, never worth a fallback.
+            TransportError: a retryable transport failure outlived ``attempts``.
+            BadJsonResponse: the response never validated against the schema.
+            LlmClientError: any other (non-retryable) API error.
+        """
+        for attempt in range(1, attempts + 1):
             start = time.monotonic()
             try:
                 resp = self._client.chat.completions.create(
@@ -213,10 +294,10 @@ class LLMClient:
                 self._log_attempt(
                     job, model_id, attempt, start, status="error", error=str(exc)
                 )
-                if attempt <= self.max_retries:
+                if attempt < attempts:
                     self._sleep()
                     continue
-                raise LlmClientError(
+                raise TransportError(
                     f"{model_id}: transport failed after {attempt} attempt(s): {exc}"
                 ) from exc
             except openai.APIError as exc:
@@ -245,7 +326,7 @@ class LLMClient:
                     completion_tokens=c_tok,
                     total_tokens=t_tok,
                 )
-                if attempt <= self.max_retries:
+                if attempt < attempts:
                     self._sleep()
                     continue
                 raise BadJsonResponse(
