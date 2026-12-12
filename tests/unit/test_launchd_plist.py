@@ -35,6 +35,8 @@ def test_label_and_program_arguments_are_absolute():
     assert plist["Label"] == LABEL
     args = plist["ProgramArguments"]
     assert args == [
+        "/usr/bin/caffeinate",
+        "-i",
         f"{REPO_ROOT}/.venv/bin/python",
         f"{REPO_ROOT}/scripts/run_bot.py",
         "--config",
@@ -58,6 +60,13 @@ def test_logs_go_to_files_under_logs():
         ("StandardOutPath", "StandardErrorPath"), EXPECTED_LOG_FILES, strict=True
     ):
         assert plist[key] == f"{REPO_ROOT}/{relative}"
+
+
+def test_process_is_exempt_from_app_nap():
+    """LAG-1223: a Background job on framework Python froze while the screen was locked (LAG-694)."""
+    plist = _rendered_plist()
+    assert plist["ProcessType"] == "Interactive"
+    assert plist["ProgramArguments"][:2] == ["/usr/bin/caffeinate", "-i"]
 
 
 def test_environment_carries_no_secrets():
