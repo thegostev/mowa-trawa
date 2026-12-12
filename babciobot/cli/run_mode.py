@@ -22,7 +22,7 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -31,6 +31,7 @@ from typing import cast
 from babciobot.cli.live import build_live
 from babciobot.config import Config, ConfigError, load_config
 from babciobot.db.schema import connect, init_db
+from babciobot.llm.models import check_models, log_model_check
 from babciobot.logmask import MaskingFormatter
 from babciobot.materials import MaterialsRepository
 from babciobot.materials.models import Material
@@ -205,6 +206,7 @@ def run(
     store: MaterialStore | None = None,
     poster: Poster | None = None,
     clock: Clock | None = None,
+    lister: Callable[[], tuple[str, ...]] | None = None,
 ) -> int:
     """Execute one mode run and return the process exit code.
 
@@ -218,6 +220,8 @@ def run(
         poster: Delivery seam; defaults to the real Telegram delivery for a real run and
             to the print placeholder for a dry run.
         clock: Injectable clock; defaults to the system clock.
+        lister: How to read the endpoint's model list (tests pass a fake); defaults to
+            the real ``/v1/models`` call. A failing call is logged, never raised.
 
     Returns:
         0 on success or when the mode is disabled, 1 on any failure.
@@ -240,6 +244,10 @@ def run(
 
         # Before any mode reads or writes the shared SQLite file (AGENTS.md trap).
         init_db(run_config.storage.db_path)
+
+        # A mode that cannot run because its model was retired should say so at the top of
+        # the log, not halfway through a build (LAG-1219). Never fatal: the run goes on.
+        log_model_check(run_config, check_models(run_config, lister=lister))
 
         # Two triggers close together must not post the material twice (or buy two
         # pictures). Dry runs store nothing, so they are never skipped.

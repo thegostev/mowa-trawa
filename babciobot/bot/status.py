@@ -11,12 +11,14 @@ called from, which is how the T-03/FYR-180 chat ids get captured in the first pl
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
 from babciobot.config import Config
+from babciobot.llm.models import ModelCheck, check_models, configured_models
 
 
 @dataclass(frozen=True)
@@ -44,6 +46,8 @@ class StatusReport:
     models: dict[str, str]
     log_path: Path
     run_mode_log_path: Path
+    model_check: ModelCheck = ModelCheck(available=None, error="not checked")
+    model_uses: dict[str, str] = field(default_factory=dict)
 
     def as_text(self, current_chat_id: int | None = None) -> str:
         """Render the report as the plain-text message the bot sends.
@@ -89,13 +93,36 @@ class StatusReport:
         if redact:
             lines.append(f"models: {len(self.models)} configured (hidden until [chats] is set)")
             lines.append("logs: (hidden until [chats] is set)")
-        else:
-            models = ", ".join(f"{job}={model}" for job, model in sorted(self.models.items()))
-            lines.append(f"models: {models or '(none configured)'}")
-            lines.append(
-                f"logs: {self.log_path} (bot)\n  run-mode: {self.run_mode_log_path} (mode runs)"
-            )
+            return "\n".join(lines)
+
+        lines.append(f"models: {self.model_check.summary()}")
+        lines.extend(self._model_lines())
+        lines.append(
+            f"logs: {self.log_path} (bot)\n  run-mode: {self.run_mode_log_path} (mode runs)"
+        )
         return "\n".join(lines)
+
+    def _model_lines(self) -> list[str]:
+        """One ``where=model [state]`` line per configured model, missing ones first.
+
+        ``where`` is the config table that sets the id (``models.correction``,
+        ``modes.flashcards.checker_model``), so the fix is a one-line edit.
+        """
+        if not self.model_uses:
+            return ["  (none configured)"]
+        rows = [
+            (self._mark(self.model_check.knows(model)), where, model)
+            for where, model in self.model_uses.items()
+        ]
+        rows.sort()
+        return [f"  {where}={model} [{mark}]" for mark, where, model in rows]
+
+    @staticmethod
+    def _mark(known: bool | None) -> str:
+        """Render one model's state for ``/status``."""
+        if known is None:
+            return "not verified"
+        return "ok" if known else "MISSING"
 
 
 def _format_uptime(delta: timedelta) -> str:
@@ -165,6 +192,7 @@ def collect_status(
     *,
     started_at: datetime,
     now: datetime | None = None,
+    lister: Callable[[], tuple[str, ...]] | None = None,
 ) -> StatusReport:
     """Gather the current status of the bot into a ``StatusReport``.
 
@@ -172,6 +200,8 @@ def collect_status(
         config: Loaded config — chats, models, storage and log paths.
         started_at: When the process started (aware datetime).
         now: Reference instant; defaults to ``datetime.now`` in ``started_at``'s zone.
+        lister: How to read the endpoint's model list (tests pass a fake); defaults to
+            the real ``/v1/models`` call. A failing call is reported, never raised.
     """
     moment = now or datetime.now(tz=started_at.tzinfo)
 
@@ -207,6 +237,8 @@ def collect_status(
         models=dict(config.models),
         log_path=config.logs.dir / "bot.log",
         run_mode_log_path=config.logs.dir / "run-mode.log",
+        model_check=check_models(config, lister=lister),
+        model_uses=configured_models(config),
     )
 
 

@@ -15,6 +15,7 @@ from babciobot.llm.client import (
     ModelNotAvailable,
 )
 from babciobot.llm.logging import LlmCallsLog
+from babciobot.llm.models import ModelCheck, check_models, configured_models
 from babciobot.llm.schemas import Correction
 
 __all__ = [
@@ -26,4 +27,7 @@ __all__ = [
     "AuthError",
     "JobNotConfigured",
     "BadJsonResponse",
+    "ModelCheck",
+    "check_models",
+    "configured_models",
 ]

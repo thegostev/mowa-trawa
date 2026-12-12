@@ -10,6 +10,7 @@ network or an event loop.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -20,6 +21,7 @@ from babciobot import db
 from babciobot.bot import handlers
 from babciobot.bot.logging_setup import configure_logging
 from babciobot.config import Config, get_bot_token, load_config
+from babciobot.llm.models import check_models, log_model_check
 
 log = logging.getLogger(__name__)
 
@@ -113,6 +115,20 @@ def log_startup_state(config: Config) -> None:
         log.info("chat allowlist active: %s", sorted(config.chats.allowed_ids()))
 
 
+def log_models(config: Config, *, lister: Callable[[], tuple[str, ...]] | None = None) -> None:
+    """Check every configured model against ``/v1/models`` and log the result.
+
+    Never fatal: a retired model used to surface on the first learner message, which is
+    exactly what this is here to prevent (LAG-1219). A failing list call is logged and
+    the bot goes on with the config as written.
+
+    Args:
+        config: Loaded config; ``[models]`` and the mode model overrides are checked.
+        lister: Injectable model-list reader (tests pass a fake).
+    """
+    log_model_check(config, check_models(config, lister=lister))
+
+
 def run(config_path: str | Path = "config.toml", *, console_logs: bool = True) -> int:
     """Load config, resolve the token, and run the bot until interrupted.
 
@@ -133,6 +149,7 @@ def run(config_path: str | Path = "config.toml", *, console_logs: bool = True) -
     token = get_bot_token(config)
 
     log_startup_state(config)
+    log_models(config)  # a model retired upstream is loud now, not on the first DM
     app = build_application(config, token)
     app.run_polling(
         poll_interval=config.telegram.poll_interval_seconds,
@@ -144,4 +161,10 @@ def run(config_path: str | Path = "config.toml", *, console_logs: bool = True) -
     return 0
 
 
-__all__ = ["build_application", "init_database", "log_startup_state", "run"]
+__all__ = [
+    "build_application",
+    "init_database",
+    "log_models",
+    "log_startup_state",
+    "run",
+]
