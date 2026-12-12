@@ -17,7 +17,8 @@ from typing import Any
 import pytest
 
 from babciobot.bot import coaching, handlers
-from babciobot.bot.app import build_application, init_database, log_startup_state
+from babciobot.bot.app import PING_TASK_KEY, build_application, init_database, log_startup_state
+from babciobot.bot.healthcheck import LivenessBot
 from babciobot.bot.logging_setup import configure_logging
 from babciobot.bot.status import check_database, collect_status
 from babciobot.coach.messages import (
@@ -617,6 +618,27 @@ def test_build_application_registers_handlers(configured_config):
     assert registered.count("MessageHandler") == 2
     assert app.bot_data[handlers.CONFIG_KEY] is configured_config
     assert app.error_handlers
+
+
+def test_build_application_uses_a_liveness_bot_and_starts_the_ping_in_post_init(
+    configured_config,
+):
+    """LAG-1216: the bot records poll liveness, and the ping task is handed to post_init."""
+    app = build_application(configured_config, "123456:fake-token-for-tests")
+    assert isinstance(app.bot, LivenessBot)
+    assert app.bot.poll_liveness.is_fresh(300) is False  # nothing polled yet
+    assert callable(app.post_init)  # run_polling calls it once initialise() succeeded
+    assert PING_TASK_KEY not in app.bot_data  # the task starts when the application runs
+
+
+def test_build_application_keeps_the_long_poll_read_timeout(configured_config):
+    """The long poll holds up to poll_timeout_seconds; the bot's fetch request must too."""
+    app = build_application(configured_config, "123456:fake-token-for-tests")
+    # Bot._request is (get_updates_request, request); the fetch client's read timeout is
+    # what the builder's get_updates_read_timeout configured before the liveness bot.
+    assert app.bot._request[0]._client.timeout.read == float(
+        configured_config.telegram.poll_timeout_seconds
+    )
 
 
 def test_log_startup_state_warns_about_missing_ids(tmp_config, caplog):

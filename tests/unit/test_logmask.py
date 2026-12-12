@@ -29,6 +29,21 @@ def test_mask_leaves_ordinary_text_alone() -> None:
     assert mask_secrets(text) == text
 
 
+def test_mask_shortens_a_healthcheck_ping_url() -> None:
+    """A ping URL can silence the dead-man alert, so its UUID never reaches a log."""
+    text = "ping failed: https://hc-ping.com/abcdef01-2233-4455-99aa-bbccddeeff00/fail"
+    masked = mask_secrets(text)
+    assert "abcdef01" in masked  # the first eight characters stay, like the token prefix
+    assert "2233-4455" not in masked and "bbccddeeff" not in masked
+    assert "https://hc-ping.com/" in masked  # the host alone is enough to read the log
+
+
+def test_mask_leaves_ordinary_urls_alone() -> None:
+    """A URL without a /ping/ path is not a check URL and must not be mangled."""
+    text = "answered https://ollama.com/v1/models in 12ms"
+    assert mask_secrets(text) == text
+
+
 def test_formatter_masks_message_args_and_traceback() -> None:
     """Masking happens on the final line, so args and tracebacks are covered too."""
     formatter = MaskingFormatter("%(levelname)s %(message)s")

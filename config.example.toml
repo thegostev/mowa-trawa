@@ -149,6 +149,15 @@ hint_timeout_seconds = 30
 # in the gitignored config.toml, never here.
 # date = "2026-06-15"
 
+[healthchecks]
+# Dead-man alerting (LAG-1216): an outside service expects a ping and alerts Alex when one
+# does not arrive — so a stopped, frozen or asleep bot, or a mode run that never happened,
+# is noticed from outside the process. The ping URLs are NOT here: they are secrets in
+# .env (HEALTHCHECK_URL_BOT, HEALTHCHECK_URL_<MODE>). No URL = no ping, never a crash.
+# false turns every ping off without editing .env.
+enabled = true
+timeout_seconds = 10  # one ping request; a timeout is logged and ignored
+
 [modes.template]
 # Every mode has its own table. `bin/run-mode <name>` reads it before building anything.
 # enabled = false makes that run exit 0 with a "disabled" line, so a Shortcut can stay

@@ -172,7 +172,8 @@ the last 7 days, the time of the last one, and each learner's streak. Stores no 
 settings. Gitignored, copied from `config.example.toml`.
 
 **`.env`** - secrets only: bot token, Ollama key. Gemini key stays in the macOS Keychain
-(`gemini-api-key`).
+(`gemini-api-key`). Healthchecks.io ping URLs (LAG-1216) are here too: anyone holding one
+can silence the dead-man alert, so they are secrets like the rest.
 
 **`config` table** - runtime state the bot writes itself: discovered chat ids, last update
 id, last heartbeat. Never a place for tunable settings.

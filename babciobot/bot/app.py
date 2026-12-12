@@ -16,14 +16,19 @@ from pathlib import Path
 
 from telegram import Update
 from telegram.ext import Application, ApplicationBuilder, CommandHandler, MessageHandler, filters
+from telegram.request import HTTPXRequest
 
 from babciobot import db
 from babciobot.bot import handlers
+from babciobot.bot.healthcheck import DEFAULT_INTERVAL_SECONDS, LivenessBot, start_ping_loop
 from babciobot.bot.logging_setup import configure_logging
 from babciobot.config import Config, get_bot_token, load_config
 from babciobot.llm.models import check_models, log_model_check
 
 log = logging.getLogger(__name__)
+
+#: ``app.bot_data`` key holding the dead-man ping task, so a test can inspect or cancel it.
+PING_TASK_KEY = "healthcheck_ping_task"
 
 
 def build_application(
@@ -31,23 +36,47 @@ def build_application(
     token: str,
     *,
     started_at: datetime | None = None,
+    ping_interval_seconds: float | None = None,
+    ping_sender: Callable[..., int] | None = None,
 ) -> Application:
     """Build the Telegram application with handlers registered and config attached.
 
+    The bot is a :class:`babciobot.bot.healthcheck.LivenessBot`: the polling loop's
+    ``getUpdates`` calls mark liveness, which the dead-man ping (LAG-1216) gates on.
+
     Args:
-        config: Loaded config (chats, learners, polling knobs).
+        config: Loaded config (chats, learners, polling knobs, healthchecks).
         token: The BotFather token — resolved by the caller, never read from here.
         started_at: Process start time reported by ``/status``; defaults to now (UTC).
+        ping_interval_seconds: Seconds between dead-man pings; defaults to 150.
+        ping_sender: The ping transport (tests pass a fake); defaults to the real HTTP ping.
 
     Returns:
         A ready-to-run ``Application``; the caller starts polling.
     """
-    app = (
-        ApplicationBuilder()
-        .token(token)
-        .get_updates_read_timeout(float(config.telegram.poll_timeout_seconds))
-        .build()
+    bot = LivenessBot(
+        token=token,
+        # The long poll holds up to poll_timeout_seconds; without this the read timeout
+        # would fall back to HTTPXRequest's short default and time out every poll.
+        get_updates_request=HTTPXRequest(
+            read_timeout=float(config.telegram.poll_timeout_seconds)
+        ),
     )
+
+    async def post_init(application: Application) -> None:
+        """Start the outside-check ping loop once the application is initialised."""
+        application.bot_data[PING_TASK_KEY] = await start_ping_loop(
+            application,
+            config,
+            interval_seconds=(
+                DEFAULT_INTERVAL_SECONDS
+                if ping_interval_seconds is None
+                else ping_interval_seconds
+            ),
+            sender=ping_sender,
+        )
+
+    app = ApplicationBuilder().bot(bot).post_init(post_init).build()
     app.bot_data[handlers.CONFIG_KEY] = config
     app.bot_data[handlers.STARTED_AT_KEY] = started_at or datetime.now(tz=UTC)
 
@@ -163,6 +192,7 @@ def run(config_path: str | Path = "config.toml", *, console_logs: bool = True) -
 
 
 __all__ = [
+    "PING_TASK_KEY",
     "build_application",
     "init_database",
     "log_models",
