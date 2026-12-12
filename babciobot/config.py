@@ -101,6 +101,19 @@ class LogConfig:
 
 
 @dataclass(frozen=True)
+class HealthchecksConfig:
+    """``[healthchecks]`` — dead-man pings to an outside check service (LAG-1216).
+
+    Only the switches live here; the ping URLs are secrets in the ``.env`` file
+    (``HEALTHCHECK_URL_BOT``, ``HEALTHCHECK_URL_<MODE>``) and the check periods are set in
+    the service's web UI. ``enabled = false`` turns every ping off without editing ``.env``.
+    """
+
+    enabled: bool = True
+    timeout_seconds: float = 10.0
+
+
+@dataclass(frozen=True)
 class ExamConfig:
     """The telc exam the learner is working toward; ``None`` means no countdown."""
 
@@ -271,6 +284,7 @@ class Config:
     images: ImagesConfig = field(default_factory=ImagesConfig)
     speech: SpeechConfig = field(default_factory=SpeechConfig)
     exam: ExamConfig = field(default_factory=ExamConfig)
+    healthchecks: HealthchecksConfig = field(default_factory=HealthchecksConfig)
     modes: dict[str, ModeConfig] = field(default_factory=dict)
     groups: dict[str, GroupConfig] = field(default_factory=dict)
     coach: CoachConfig = field(default_factory=CoachConfig)
@@ -784,6 +798,35 @@ def _parse_coach(raw: object) -> CoachConfig:
     return CoachConfig(talk_idle_minutes=value)
 
 
+def _parse_healthchecks(raw: object) -> HealthchecksConfig:
+    """Build ``HealthchecksConfig`` from the optional ``[healthchecks]`` table.
+
+    Absent is the shipped state: pings enabled, and with no URL in ``.env`` nothing is
+    pinged. URLs are not read here — they are secrets and live in the environment.
+
+    Raises:
+        ConfigError: if ``[healthchecks]`` is not a table or a value is not coercible.
+    """
+    if not isinstance(raw, dict):
+        raise ConfigError(
+            "[healthchecks] must be a table, e.g. [healthchecks] / enabled = true."
+        )
+    enabled = raw.get("enabled", HealthchecksConfig.enabled)
+    if not isinstance(enabled, bool):
+        raise ConfigError(
+            f"[healthchecks] enabled must be true or false, got {enabled!r}."
+        )
+    try:
+        timeout_seconds = _as_float(
+            raw.get("timeout_seconds", HealthchecksConfig.timeout_seconds)
+        )
+    except (TypeError, ValueError) as exc:
+        raise ConfigError(f"Bad [healthchecks] value: {exc}") from exc
+    if timeout_seconds <= 0:
+        raise ConfigError("[healthchecks] timeout_seconds must be positive.")
+    return HealthchecksConfig(enabled=enabled, timeout_seconds=timeout_seconds)
+
+
 def _parse_modes(raw: dict[str, object]) -> dict[str, ModeConfig]:
     """Build the mode table from ``[modes.<name>]`` sub-tables.
 
@@ -904,6 +947,7 @@ def load_config(
     images = _parse_images(raw.get("images", {}))
     speech = _parse_speech(raw.get("speech", {}), repo_root)
     exam = _parse_exam(raw.get("exam", {}))
+    healthchecks = _parse_healthchecks(raw.get("healthchecks", {}))
     modes = _parse_modes(raw.get("modes", {}))
     coach = _parse_coach(raw.get("coach", {}))
 
@@ -924,6 +968,7 @@ def load_config(
         images=images,
         speech=speech,
         exam=exam,
+        healthchecks=healthchecks,
         modes=modes,
         groups=groups,
         coach=coach,

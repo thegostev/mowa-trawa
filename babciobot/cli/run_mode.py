@@ -31,6 +31,7 @@ from typing import cast
 from babciobot.cli.live import build_live
 from babciobot.config import Config, ConfigError, load_config
 from babciobot.db.schema import connect, init_db
+from babciobot.healthcheck import ping_for_exit_code
 from babciobot.llm.models import check_models, log_model_check
 from babciobot.logmask import MaskingFormatter
 from babciobot.materials import MaterialsRepository
@@ -207,8 +208,13 @@ def run(
     poster: Poster | None = None,
     clock: Clock | None = None,
     lister: Callable[[], tuple[str, ...]] | None = None,
+    ping_sender: Callable[..., int] | None = None,
 ) -> int:
     """Execute one mode run and return the process exit code.
+
+    The run's exit code is also pinged to the mode's outside healthcheck (LAG-1216):
+    exit 0 pings success, any other exit code pings ``/fail``. A dry run never pings. A
+    ping can never change the exit code: alerts must never break the bot.
 
     Args:
         mode_name: Registered mode to run, e.g. ``"template"``.
@@ -222,10 +228,55 @@ def run(
         clock: Injectable clock; defaults to the system clock.
         lister: How to read the endpoint's model list (tests pass a fake); defaults to
             the real ``/v1/models`` call. A failing call is logged, never raised.
+        ping_sender: Transport for the dead-man ping (LAG-1216); defaults to the real HTTP
+            request. A ping never changes the exit code.
 
     Returns:
         0 on success or when the mode is disabled, 1 on any failure.
     """
+    code = _run(
+        mode_name,
+        config,
+        group=group,
+        dry_run=dry_run,
+        store=store,
+        poster=poster,
+        clock=clock,
+        lister=lister,
+    )
+    _ping_check(config, mode_name, code, dry_run=dry_run, sender=ping_sender)
+    return code
+
+
+def _ping_check(
+    config: Config,
+    mode_name: str,
+    exit_code: int,
+    *,
+    dry_run: bool,
+    sender: Callable[..., int] | None,
+) -> None:
+    """Ping the mode's outside check; a dry run never pings (it may not even send)."""
+    if dry_run:
+        return
+    try:
+        ping_for_exit_code(config, mode_name, exit_code, sender=sender)
+    except Exception:  # noqa: BLE001 - alerting must never change the exit code
+        LOG.exception("could not ping the healthcheck for mode %s", mode_name)
+
+
+def _run(
+    mode_name: str,
+    config: Config,
+    *,
+    group: str | None = None,
+    dry_run: bool = False,
+    store: MaterialStore | None = None,
+    poster: Poster | None = None,
+    clock: Clock | None = None,
+    lister: Callable[[], tuple[str, ...]] | None = None,
+) -> int:
+    """Run one mode and return its exit code, without touching the outside check."""
     active_clock: Clock = clock if clock is not None else SystemClock()
     active_store: MaterialStore = store if store is not None else VolatileMaterialStore()
     active_poster: Poster = poster if poster is not None else PrintPoster()

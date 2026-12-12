@@ -629,3 +629,142 @@ def test_the_mode_context_carries_the_resolved_group(
     run_mode.run("context", tmp_config, store=FakeStore(), poster=FakePoster())
 
     assert mode.contexts[0].group_slug == tmp_config.resolve_group(None).slug
+
+
+# --- dead-man ping of the exit code (LAG-1216) ---------------------------------------
+
+
+class RecordingPinger:
+    """A ping transport that records endpoints, optionally failing like the service would."""
+
+    def __init__(self, *, fail: bool = False) -> None:
+        self.endpoints: list[str] = []
+        self._fail = fail
+
+    def __call__(self, endpoint: str, timeout: float) -> int:
+        """Record one request, then succeed or raise."""
+        if self._fail:
+            raise OSError("healthchecks.io unreachable")
+        self.endpoints.append(endpoint)
+        return 200
+
+
+def _with_url(monkeypatch: Any) -> None:
+    """Give the template mode a ping URL for the duration of a test."""
+    monkeypatch.setenv("HEALTHCHECK_URL_TEMPLATE", "https://hc-ping.com/t1")
+
+
+def test_a_successful_run_pings_success(tmp_config: Any, monkeypatch: Any) -> None:
+    """A finished run tells the mode's check it fired: exit 0, plain ping, exit 0."""
+    _with_url(monkeypatch)
+    pinger = RecordingPinger()
+    code = run_mode.run(
+        "template",
+        tmp_config,
+        store=FakeStore(),
+        poster=FakePoster(),
+        clock=FixedClock(),
+        ping_sender=pinger,
+    )
+    assert code == 0
+    assert pinger.endpoints == ["https://hc-ping.com/t1"]
+
+
+def test_a_failed_run_pings_fail_and_keeps_the_exit_code(
+    tmp_config: Any, monkeypatch: Any, capsys: Any
+) -> None:
+    """exit 1 pings ``<url>/fail`` and the code is still 1: alerts never rewrite results."""
+    monkeypatch.setenv("HEALTHCHECK_URL_BROKEN", "https://hc-ping.com/b1")
+    mode = BrokenMode()
+    monkeypatch.setattr(run_mode, "get_mode", lambda name: mode)
+    pinger = RecordingPinger()
+    code = run_mode.run(
+        "broken",
+        tmp_config,
+        store=FakeStore(),
+        poster=FakePoster(),
+        clock=FixedClock(),
+        ping_sender=pinger,
+    )
+    assert code == 1
+    assert pinger.endpoints == ["https://hc-ping.com/b1/fail"]
+    out = capsys.readouterr().out
+    assert "FAILED" in out
+
+
+def test_a_dry_run_never_pings(tmp_config: Any, monkeypatch: Any) -> None:
+    """--dry-run builds and prints only: no ping, or every manual rehearsal would look alive."""
+    _with_url(monkeypatch)
+    pinger = RecordingPinger()
+    code = run_mode.run(
+        "template",
+        tmp_config,
+        dry_run=True,
+        store=FakeStore(),
+        poster=FakePoster(),
+        clock=FixedClock(),
+        ping_sender=pinger,
+    )
+    assert code == 0
+    assert pinger.endpoints == []
+
+
+def test_a_disabled_mode_pings_success_it_was_still_scheduled(
+    tmp_config: Any, monkeypatch: Any
+) -> None:
+    """Disabled exits 0 without doing anything: the check tracks that the scheduler fired."""
+    _with_url(monkeypatch)
+    pinger = RecordingPinger()
+    code = run_mode.run(
+        "template", _disabled(tmp_config), poster=FakePoster(), ping_sender=pinger
+    )
+    assert code == 0
+    assert pinger.endpoints == ["https://hc-ping.com/t1"]
+
+
+def test_a_broken_ping_never_changes_the_exit_code(
+    tmp_config: Any, monkeypatch: Any, caplog: Any
+) -> None:
+    """The alerting service being down must not fail the mode run, either way."""
+    _with_url(monkeypatch)
+    monkeypatch.setenv("HEALTHCHECK_URL_BROKEN", "https://hc-ping.com/b1")
+    with caplog.at_level(logging.WARNING):
+        code_ok = run_mode.run(
+            "template",
+            tmp_config,
+            store=FakeStore(),
+            poster=FakePoster(),
+            clock=FixedClock(),
+            ping_sender=RecordingPinger(fail=True),
+        )
+        broken = BrokenMode()
+        monkeypatch.setattr(run_mode, "get_mode", lambda name: broken)
+        code_fail = run_mode.run(
+            "broken",
+            tmp_config,
+            store=FakeStore(),
+            poster=FakePoster(),
+            clock=FixedClock(),
+            ping_sender=RecordingPinger(fail=True),
+        )
+    assert code_ok == 0
+    assert code_fail == 1
+    # The transport failure is a warning, not an exception: alerting never breaks the bot.
+    assert "ping failed" in caplog.text
+    assert "hc-ping.com" not in caplog.text
+
+
+def test_a_run_without_a_url_pings_nothing(tmp_config: Any, monkeypatch: Any) -> None:
+    """No URL for the mode: no transport call, normal run, normal exit code."""
+    monkeypatch.delenv("HEALTHCHECK_URL_TEMPLATE", raising=False)
+    pinger = RecordingPinger()
+    code = run_mode.run(
+        "template",
+        tmp_config,
+        store=FakeStore(),
+        poster=FakePoster(),
+        clock=FixedClock(),
+        ping_sender=pinger,
+    )
+    assert code == 0
+    assert pinger.endpoints == []
