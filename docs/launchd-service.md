@@ -39,7 +39,7 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.babciobot.bot.plist
 # the job was unloaded too recently. Re-run the same bootstrap; it then loads.
 
 make service-status                            # launchd's view: state, pid, last exit
-tail -n 30 logs/babciobot.log                  # "starting @babciobot — long-polling ..."
+tail -n 30 logs/bot.log                        # "starting @babciobot — long-polling ..."
 ```
 
 `make service-install-help` prints these commands without running them.
@@ -76,7 +76,7 @@ git pull
 .venv/bin/pip install -e ".[dev]"                                    # only if deps changed
 launchctl kickstart -k gui/$(id -u)/com.babciobot.bot                # kill + immediate restart
 make service-status                                                  # new pid, state = running
-tail -f logs/babciobot.log                                           # startup lines, no traceback
+tail -f logs/bot.log                                                 # startup lines, no traceback
 ```
 
 Then send `/status` in the Telegram group. It reports uptime and start time; after a real
@@ -90,12 +90,17 @@ To prove a config edit reaches the bot, change a value that startup logs: set
 
 | File | Owner | Rotation |
 | --- | --- | --- |
-| `logs/babciobot.log` | the bot (`logging_setup.py`) | 1 MB × 5, from `[logs]` |
+| `logs/bot.log` | the bot (`bot/logging_setup.py`) | 1 MB × 5, from `[logs]` |
+| `logs/run-mode.log` | a mode run (`cli/run_mode.py`) | 1 MB × 5, from `[logs]` |
 | `logs/launchd.out.log` | launchd | none — early stdout only |
-| `logs/launchd.err.log` | launchd | none — tracebacks and startup failures |
+| `logs/launchd.err.log` | launchd | none — WARNING and tracebacks (LAG-1222) |
 
-The rotating file is the one to read for normal operation. The launchd files catch what
-happened before logging was configured and the Python traceback after a crash. They are
+One log file per process type (LAG-1222): the bot writes `bot.log`, a mode run writes
+`run-mode.log` — two processes writing one rotating file can lose lines at rotation. The
+rotating file is the one to read for normal operation. The launchd files catch what
+happened before logging was configured and the Python traceback after a crash; stderr
+(carried by the non-TTY launchd.err.log) holds WARNING and up, never the INFO copy of the
+file log. They are
 not rotated; truncate them by hand if they grow (`: > logs/launchd.out.log`). launchd's
 own view of the job:
 

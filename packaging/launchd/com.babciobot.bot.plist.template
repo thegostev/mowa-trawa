@@ -45,7 +45,7 @@
     <integer>30</integer>
 
     <!-- launchd owns these two files and never rotates them: they catch early startup
-         output and tracebacks. The bot's real log is logs/babciobot.log (rotating).
+         output and tracebacks. The bot's real log is logs/bot.log (rotating); a mode run has its own run-mode.log (LAG-1222).
          logs/ must exist before the job is bootstrapped. -->
     <key>StandardOutPath</key>
     <string>__REPO_ROOT__/logs/launchd.out.log</string>
