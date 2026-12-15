@@ -176,11 +176,12 @@ class ModeConfig:
 class ModeOverride:
     """One mode's settings inside a group: an optional switch plus settings overrides.
 
-    ``enabled`` is ``None`` when the group sets no switch, so a group can tune a mode's
-    settings without turning the shared default on or off.
+    ``enabled`` and ``schedule`` are ``None`` when the group sets neither, so a group can
+    tune a mode's settings without turning the shared default on or off or moving its time.
     """
 
     enabled: bool | None = None
+    schedule: ModeSchedule | None = None
     settings: Mapping[str, object] = field(default_factory=dict)
 
 
@@ -392,6 +393,7 @@ class Config:
             base = modes.get(name, ModeConfig())
             modes[name] = ModeConfig(
                 enabled=base.enabled if override.enabled is None else override.enabled,
+                schedule=base.schedule if override.schedule is None else override.schedule,
                 settings={**base.settings, **override.settings},
             )
         return replace(self, modes=modes)
@@ -680,8 +682,8 @@ def _parse_group_modes(slug: str, raw: object) -> dict[str, ModeOverride]:
     """Build one group's per-plugin overrides from its ``modes`` sub-tables.
 
     Raises:
-        ConfigError: if ``modes`` or a mode body is not a table, or ``enabled`` is not
-            a boolean.
+        ConfigError: if ``modes`` or a mode body is not a table, ``enabled`` is not a
+            boolean, or ``schedule`` is malformed.
     """
     if not isinstance(raw, dict):
         raise ConfigError(
@@ -690,19 +692,26 @@ def _parse_group_modes(slug: str, raw: object) -> dict[str, ModeOverride]:
         )
     overrides: dict[str, ModeOverride] = {}
     for name, body in raw.items():
+        where = f"[groups.{slug}.modes.{name}]"
         if not isinstance(body, dict):
             raise ConfigError(
-                f"[groups.{slug}.modes.{name}] must be a table with optional 'enabled' "
+                f"{where} must be a table with optional 'enabled', 'schedule' "
                 f"and mode-specific knobs."
             )
         enabled = body.get("enabled")
         if enabled is not None and not isinstance(enabled, bool):
-            raise ConfigError(
-                f"[groups.{slug}.modes.{name}] enabled must be true or false, "
-                f"got {enabled!r}."
-            )
-        settings = {str(key): value for key, value in body.items() if key != "enabled"}
-        overrides[str(name)] = ModeOverride(enabled=enabled, settings=settings)
+            raise ConfigError(f"{where} enabled must be true or false, got {enabled!r}.")
+        schedule = (
+            _parse_schedule(body["schedule"], where) if "schedule" in body else None
+        )
+        settings = {
+            str(key): value
+            for key, value in body.items()
+            if key not in ("enabled", "schedule")
+        }
+        overrides[str(name)] = ModeOverride(
+            enabled=enabled, schedule=schedule, settings=settings
+        )
     return overrides
 
 

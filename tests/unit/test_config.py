@@ -631,3 +631,40 @@ def test_non_string_schedule_raises(tmp_path):
 
     with pytest.raises(ConfigError, match="Bad schedule 730"):
         load_config(path, load_secrets=False)
+
+
+SCHEDULE_GROUP_TOML = (
+    MINIMAL_LLM
+    + '[modes.flashcards]\nenabled = true\nschedule = "daily 07:30"\n'
+    + "[groups.g]\n"
+    + '[groups.g.modes.flashcards]\nschedule = "weekly fri 19:45"\n'
+)
+
+
+def test_group_schedule_override_merges_in_for_group(tmp_path):
+    cfg = load_config(_write(tmp_path / "c.toml", SCHEDULE_GROUP_TOML), load_secrets=False)
+
+    override = cfg.groups["g"].modes["flashcards"].schedule
+    assert override == ModeSchedule(
+        kind=ScheduleKind.WEEKLY, weekday="fri", hour=19, minute=45
+    )
+    assert cfg.for_group(cfg.groups["g"]).mode_config("flashcards").schedule == override
+    # The shared default is untouched by resolving the group.
+    assert cfg.mode_config("flashcards").schedule.weekday is None
+
+
+def test_group_override_without_schedule_keeps_the_mode_default(tmp_path):
+    path = _write(
+        tmp_path / "c.toml",
+        MINIMAL_LLM
+        + '[modes.picture]\nschedule = "daily 20:00"\n'
+        + "[groups.g]\n"
+        + '[groups.g.modes.picture]\nsource = "folder"\n',
+    )
+    cfg = load_config(path, load_secrets=False)
+
+    effective = cfg.for_group(cfg.groups["g"]).mode_config("picture")
+    assert effective.schedule == ModeSchedule(
+        kind=ScheduleKind.DAILY, weekday=None, hour=20, minute=0
+    )
+    assert effective.settings == {"source": "folder"}
