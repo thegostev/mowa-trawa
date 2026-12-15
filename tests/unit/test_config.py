@@ -573,7 +573,7 @@ def test_mode_without_schedule_has_none(tmp_path):
     assert load_config(path, load_secrets=False).mode_config("flashcards").schedule is None
 
 
-def test_daily_schedule_parses_into_a_frozen_mode_schedule(tmp_path):
+def test_daily_schedule_parses_hour_and_minute(tmp_path):
     cfg = load_config(_write(tmp_path / "c.toml", _schedule_toml('schedule = "daily 07:30"')),
                       load_secrets=False)
 
@@ -582,9 +582,41 @@ def test_daily_schedule_parses_into_a_frozen_mode_schedule(tmp_path):
     )
 
 
+def test_weekly_schedule_parses_weekday_and_time(tmp_path):
+    cfg = load_config(
+        _write(tmp_path / "c.toml", _schedule_toml('schedule = "weekly mon 18:05"')),
+        load_secrets=False,
+    )
+
+    assert cfg.mode_config("flashcards").schedule == ModeSchedule(
+        kind=ScheduleKind.WEEKLY, weekday="mon", hour=18, minute=5
+    )
+
+
+def test_schedule_text_ignores_case_and_extra_spaces(tmp_path):
+    cfg = load_config(
+        _write(tmp_path / "c.toml", _schedule_toml('schedule = "  Weekly   Sun   09:00  "')),
+        load_secrets=False,
+    )
+
+    assert cfg.mode_config("flashcards").schedule == ModeSchedule(
+        kind=ScheduleKind.WEEKLY, weekday="sun", hour=9, minute=0
+    )
+
+
 @pytest.mark.parametrize(
     "bad",
-    ["daily 24:00", "daily 07:60", "daily 7:30", "daily 07:30:00", "daily"],
+    [
+        "daily 24:00",
+        "daily 07:60",
+        "daily 7:30",
+        "daily 07:30:00",
+        "daily",
+        "weekly funday 07:30",
+        "weekly 07:30",
+        "hourly 07:30",
+        "",
+    ],
 )
 def test_bad_schedule_names_the_value(tmp_path, bad):
     path = _write(tmp_path / "c.toml", _schedule_toml(f'schedule = "{bad}"'))

@@ -640,29 +640,37 @@ _SCHEDULE_TIME = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
 
 def _parse_schedule(value: object, where: str) -> ModeSchedule:
-    """Parse ``daily HH:MM`` into a ModeSchedule.
+    """Parse ``daily HH:MM`` or ``weekly <mon..sun> HH:MM`` into a ModeSchedule.
 
     Args:
-        value: The raw TOML value; only a string in that form is accepted.
+        value: The raw TOML value; only a string with one of the two forms is accepted.
         where: The config table's path (e.g. ``[modes.flashcards]``), named in the error.
 
     Raises:
-        ConfigError: naming the bad value and the accepted form.
+        ConfigError: naming the bad value and the two accepted forms.
     """
-    parts = value.strip().lower().split() if isinstance(value, str) else []
-    match = (
-        _SCHEDULE_TIME.match(parts[1])
-        if len(parts) == 2 and parts[0] == ScheduleKind.DAILY
-        else None
-    )
+    text = value.strip().lower() if isinstance(value, str) else ""
+    parts = text.split()
+    weekday: str | None = None
+    time_text = ""
+    if len(parts) == 2 and parts[0] == ScheduleKind.DAILY:
+        time_text = parts[1]
+    elif (
+        len(parts) == 3
+        and parts[0] == ScheduleKind.WEEKLY
+        and parts[1] in WEEKDAYS
+    ):
+        weekday, time_text = parts[1], parts[2]
+    match = _SCHEDULE_TIME.match(time_text)
     if match is None:
         raise ConfigError(
-            f"Bad schedule {value!r} in {where}: use \"daily HH:MM\", 24-hour clock, "
-            f"e.g. \"daily 07:30\"."
+            f"Bad schedule {value!r} in {where}: use \"daily HH:MM\" or "
+            f"\"weekly <mon..sun> HH:MM\", 24-hour clock, e.g. \"daily 07:30\" or "
+            f"\"weekly sun 19:00\"."
         )
     return ModeSchedule(
-        kind=ScheduleKind.DAILY,
-        weekday=None,
+        kind=ScheduleKind.DAILY if weekday is None else ScheduleKind.WEEKLY,
+        weekday=weekday,
         hour=int(match.group(1)),
         minute=int(match.group(2)),
     )
