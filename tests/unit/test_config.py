@@ -11,6 +11,8 @@ import pytest
 from babciobot.config import (
     UNSET_CHAT_ID,
     ConfigError,
+    ModeSchedule,
+    ScheduleKind,
     _load_dotenv,
     get_api_key,
     get_bot_token,
@@ -547,3 +549,16 @@ def test_fallback_that_is_not_a_table_raises(tmp_path):
     path = _write(tmp_path / "c.toml", _BASE + '[models]\ndefault="a"\nfallback="gemma4:31b"\n')
     with pytest.raises(ConfigError, match="must be a table"):
         load_config(path, load_secrets=False)
+
+
+# --- per-mode schedule (LAG-1430) ----------------------------------------------------
+
+
+def test_mode_schedule_is_a_frozen_value():
+    """Both forms share one typed value; nothing can change it after parsing."""
+    schedule = ModeSchedule(kind=ScheduleKind.WEEKLY, weekday="mon", hour=18, minute=5)
+    assert (schedule.kind, schedule.weekday, schedule.hour, schedule.minute) == (
+        "weekly", "mon", 18, 5,
+    )
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        schedule.hour = 8  # type: ignore[misc]

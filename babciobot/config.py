@@ -24,6 +24,7 @@ import tomllib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date as dt_date
+from enum import StrEnum
 from pathlib import Path
 from typing import cast
 
@@ -39,6 +40,9 @@ LEGACY_GROUP_SLUG = "main"
 # guards against drift (config must not import coach — dependency direction).
 COACH_LANGUAGES = frozenset({"uk", "pl", "en", "ru"})
 DEFAULT_COACH_LANGUAGE = "uk"
+
+# Weekday tokens a ``weekly`` schedule accepts, in calendar order (Monday first).
+WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 
 def _as_int(value: object) -> int:
@@ -129,6 +133,27 @@ class CoachConfig:
     """
 
     talk_idle_minutes: int = 60
+
+
+class ScheduleKind(StrEnum):
+    """How a mode's ``schedule`` repeats: every day, or one day of the week."""
+
+    DAILY = "daily"
+    WEEKLY = "weekly"
+
+
+@dataclass(frozen=True)
+class ModeSchedule:
+    """A mode's ``schedule`` value: when the scheduler should run it (LAG-1430).
+
+    ``weekday`` is one of :data:`WEEKDAYS` for a weekly schedule and ``None`` for a daily
+    one. ``hour`` and ``minute`` are on the 24-hour clock.
+    """
+
+    kind: ScheduleKind
+    weekday: str | None
+    hour: int
+    minute: int
 
 
 @dataclass(frozen=True)
