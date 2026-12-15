@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from babciobot.llm.client import AuthError
+import pytest
+
+from babciobot.llm.client import AuthError, TransportError
 from scripts.benchmark.prompts import build_correction_messages
 from scripts.spike import correction_smoke as smoke
 
 SENTENCE = "Wieczorem słucham polską muzykę."
+FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "golden_corrections_fixture.jsonl"
 
 
 def _clock(*ticks: float) -> Any:
@@ -78,3 +83,69 @@ def test_render_table_shows_the_error_for_a_failed_model():
     table = smoke.render_table(results)
 
     assert "| glm-5.2 | error | 30000 ms | — | TransportError: timeout |" in table
+
+
+@dataclass(frozen=True)
+class _Config:
+    """Stand-in carrying only the field ``without_fallbacks`` rewrites."""
+
+    model_fallbacks: dict[str, str]
+
+
+def test_without_fallbacks_empties_the_table():
+    config = _Config({"default": "gemma4:31b"})
+
+    assert smoke.without_fallbacks(config).model_fallbacks == {}
+
+
+def _fake_main_client(responder: Any) -> tuple[SimpleNamespace, list[str]]:
+    closed: list[str] = []
+    client = SimpleNamespace(
+        complete_json=lambda job, messages, schema, *, model=None: responder(model),
+        close=lambda: closed.append("closed"),
+    )
+    return client, closed
+
+
+def test_main_dry_run_prints_the_plan_without_calling(monkeypatch, capsys):
+    monkeypatch.setattr(smoke, "load_config", lambda path: SimpleNamespace())
+    monkeypatch.setattr(smoke, "LLMClient", lambda config: pytest.fail("dry run built a client"))
+
+    code = smoke.main(["--dry-run", "--models", "glm-5.2", "--golden", str(FIXTURE)])
+
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "glm-5.2" in out
+    assert "no API calls" in out
+
+
+def test_main_prints_the_table_and_closes_the_client(monkeypatch, capsys):
+    client, closed = _fake_main_client(
+        lambda model: SimpleNamespace(corrected="Słucham muzyki.", explanation="dopełniacz")
+    )
+    monkeypatch.setattr(smoke, "load_config", lambda path: SimpleNamespace())
+    monkeypatch.setattr(smoke, "without_fallbacks", lambda config: config)
+    monkeypatch.setattr(smoke, "LLMClient", lambda config: client)
+
+    code = smoke.main(["--models", "glm-5.2", "--golden", str(FIXTURE)])
+
+    assert code == 0
+    assert closed == ["closed"]
+    out = capsys.readouterr().out
+    assert "| glm-5.2 | ok |" in out
+    assert "hit" in out
+    assert "dopełniacz" in out
+
+
+def test_main_exits_nonzero_when_a_model_fails(monkeypatch):
+    def responder(model):
+        raise TransportError("timeout")
+
+    client, _ = _fake_main_client(responder)
+    monkeypatch.setattr(smoke, "load_config", lambda path: SimpleNamespace())
+    monkeypatch.setattr(smoke, "without_fallbacks", lambda config: config)
+    monkeypatch.setattr(smoke, "LLMClient", lambda config: client)
+
+    code = smoke.main(["--models", "glm-5.2", "--golden", str(FIXTURE)])
+
+    assert code == 1
