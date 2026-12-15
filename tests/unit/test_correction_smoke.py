@@ -5,6 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
+from babciobot.llm.client import AuthError
 from scripts.benchmark.prompts import build_correction_messages
 from scripts.spike import correction_smoke as smoke
 
@@ -39,3 +40,41 @@ def test_run_smoke_times_one_production_call_per_model():
     assert [call[0] for call in calls] == [smoke.JOB_NAME, smoke.JOB_NAME]
     assert [call[2] for call in calls] == ["glm-5.2", "gemma4:31b"]
     assert calls[0][1] == build_correction_messages(SENTENCE)
+
+
+def test_run_smoke_records_a_failed_model_and_keeps_going():
+    def complete_json(job, messages, schema_model, *, model=None):
+        if model == "glm-5.2":
+            raise AuthError("bad key")
+        return SimpleNamespace(corrected="Poprawione.", explanation="ok")
+
+    results = smoke.run_smoke(
+        SimpleNamespace(complete_json=complete_json),
+        [SimpleNamespace(id="glm-5.2"), SimpleNamespace(id="gemma4:31b")],
+        SENTENCE,
+        clock=_clock(0.0, 0.1, 0.1, 0.2),
+    )
+
+    assert [r.status for r in results] == ["error", "ok"]
+    assert "AuthError: bad key" in (results[0].error or "")
+    assert results[1].corrected == "Poprawione."
+
+
+def test_render_table_marks_hits_and_misses():
+    results = [
+        smoke.SmokeResult("glm-5.2", "ok", 1234, corrected="Wieczorem słucham polskiej muzyki."),
+        smoke.SmokeResult("qwen", "ok", 999, corrected="Zła odpowiedź."),
+    ]
+
+    table = smoke.render_table(results, expected="Wieczorem słucham polskiej muzyki.")
+
+    assert "| glm-5.2 | ok | 1234 ms | hit |" in table
+    assert "| qwen | ok | 999 ms | miss |" in table
+
+
+def test_render_table_shows_the_error_for_a_failed_model():
+    results = [smoke.SmokeResult("glm-5.2", "error", 30000, error="TransportError: timeout")]
+
+    table = smoke.render_table(results)
+
+    assert "| glm-5.2 | error | 30000 ms | — | TransportError: timeout |" in table

@@ -15,6 +15,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from babciobot.llm.client import LLMClient, LlmClientError
 from babciobot.llm.schemas import Correction
+from scripts.benchmark.golden import normalise
 from scripts.benchmark.prompts import build_correction_messages
 from scripts.benchmark.runner import ModelSpec
 
@@ -75,3 +76,37 @@ def run_smoke(
                 )
             )
     return results
+
+
+def _match(result: SmokeResult, expected: str | None, alternatives: Sequence[str]) -> str:
+    """Return ``hit``/``miss`` against the golden answer, or ``—`` to compare by eye."""
+    if expected is None or result.corrected is None:
+        return "—"
+    answers = {normalise(expected), *(normalise(answer) for answer in alternatives)}
+    return "hit" if normalise(result.corrected) in answers else "miss"
+
+
+def _cell(result: SmokeResult) -> str:
+    """Put the corrected sentence, or the error, in one table cell."""
+    text = result.corrected if result.corrected is not None else (result.error or "")
+    return text.replace("|", "\\|").replace("\n", " ")
+
+
+def render_table(
+    results: Sequence[SmokeResult],
+    *,
+    expected: str | None = None,
+    alternatives: Sequence[str] = (),
+) -> str:
+    """Render the answers as a table: model, status, latency, match, corrected."""
+    lines = [
+        "| model | status | latency | match | corrected |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for result in results:
+        match = _match(result, expected, alternatives)
+        lines.append(
+            f"| {result.model} | {result.status} | {result.latency_ms} ms | {match} "
+            f"| {_cell(result)} |"
+        )
+    return "\n".join(lines)
