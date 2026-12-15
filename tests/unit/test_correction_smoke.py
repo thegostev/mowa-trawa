@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -149,3 +150,22 @@ def test_main_exits_nonzero_when_a_model_fails(monkeypatch):
     code = smoke.main(["--models", "glm-5.2", "--golden", str(FIXTURE)])
 
     assert code == 1
+
+
+def test_main_writes_the_json_record(monkeypatch, tmp_path):
+    client, _ = _fake_main_client(
+        lambda model: SimpleNamespace(corrected="Słucham muzyki.", explanation="dopełniacz")
+    )
+    monkeypatch.setattr(smoke, "load_config", lambda path: SimpleNamespace())
+    monkeypatch.setattr(smoke, "without_fallbacks", lambda config: config)
+    monkeypatch.setattr(smoke, "LLMClient", lambda config: client)
+    out = tmp_path / "nested" / "smoke.json"
+
+    code = smoke.main(["--models", "glm-5.2", "--golden", str(FIXTURE), "--out", str(out)])
+
+    assert code == 0
+    record = json.loads(out.read_text(encoding="utf-8"))
+    assert record["sentence"] == "Słucham muzykę."
+    assert record["expected"] == "Słucham muzyki."
+    assert record["results"][0]["model"] == "glm-5.2"
+    assert record["results"][0]["latency_ms"] >= 0

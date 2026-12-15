@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import json
 import statistics
 import sys
 import time
@@ -130,6 +131,24 @@ def without_fallbacks(config: Config) -> Config:
     return dataclasses.replace(config, model_fallbacks={})
 
 
+def write_output(
+    path: Path,
+    sentence: str,
+    expected: str | None,
+    results: Sequence[SmokeResult],
+) -> None:
+    """Write the run as one JSON document for the ticket's record."""
+    payload = {
+        "recorded_at": datetime.now(UTC).isoformat(),
+        "job": JOB_NAME,
+        "sentence": sentence,
+        "expected": expected,
+        "results": [dataclasses.asdict(result) for result in results],
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the argument parser."""
     parser = argparse.ArgumentParser(
@@ -147,6 +166,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--golden", type=Path, default=DEFAULT_GOLDEN, help="Golden set for the default sentence."
     )
     parser.add_argument("--config", default="config.toml", help="Path to config.toml.")
+    parser.add_argument("--out", type=Path, default=None, help="Write the run as JSON here.")
     parser.add_argument("--dry-run", action="store_true", help="Print the plan; make no API calls.")
     return parser
 
@@ -197,6 +217,9 @@ def main(argv: list[str] | None = None) -> int:
             f"ok {len(ok)}/{len(results)}; p50 {statistics.median(latencies):.0f} ms; "
             f"slowest {max(latencies)} ms"
         )
+    if args.out is not None:
+        write_output(args.out, sentence, expected, results)
+        say(f"written: {args.out}")
     return 0 if len(ok) == len(results) else 1
 
 
