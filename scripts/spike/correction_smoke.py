@@ -1,4 +1,28 @@
-"""LAG-256 spike: one Polish correction round-trip through each shortlisted model."""
+"""LAG-256 spike: one Polish correction round-trip through each shortlisted model.
+
+Sends one sentence with the production correction prompt (``scripts/correct.py``) to
+every shortlisted model, prints each answer next to its latency, and marks whether it
+matches the golden set's verified correction. Latency is the point: a daily session has
+a 15-minute budget, so a model that answers in 20 s is not a per-message option.
+
+Model ids come from ``scripts/benchmark/data/models.toml``. The ticket's ``:cloud``
+website tags do not resolve on the OpenAI-compatible endpoint; ``python -m
+scripts.benchmark --list-models`` shows what the endpoint actually serves. The job's
+fallback model is switched off for the run, so a dead shortlisted model shows as an
+error instead of being silently answered by gemma4:31b.
+
+Every attempt also lands in the ``llm_calls`` log under job ``smoke:correction``:
+
+    SELECT model, status, latency_ms FROM llm_calls
+    WHERE job = 'smoke:correction' ORDER BY id;
+
+Usage:
+    .venv/bin/python scripts/spike/correction_smoke.py --dry-run
+    .venv/bin/python scripts/spike/correction_smoke.py
+    .venv/bin/python scripts/spike/correction_smoke.py --models glm-5.2 gemma4:31b
+    .venv/bin/python scripts/spike/correction_smoke.py --sentence "Ja jest w domu" \\
+        --out ~/correction-smoke.json
+"""
 
 from __future__ import annotations
 
@@ -179,6 +203,18 @@ def _golden_sentence(args: argparse.Namespace) -> tuple[str, str | None, list[st
     return record.input, record.corrected, list(record.acceptable_alternatives)
 
 
+def _report_latencies(results: Sequence[SmokeResult]) -> tuple[int, int]:
+    """Print the latency summary; return ``(answered, total)``."""
+    ok = [result for result in results if result.status == "ok"]
+    if ok:
+        latencies = [result.latency_ms for result in ok]
+        say(
+            f"ok {len(ok)}/{len(results)}; p50 {statistics.median(latencies):.0f} ms; "
+            f"slowest {max(latencies)} ms"
+        )
+    return len(ok), len(results)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the smoke test; returns 0 when every model answered, 1 on a failed model, 2 on bad setup."""
     args = build_parser().parse_args(argv)
@@ -210,17 +246,11 @@ def main(argv: list[str] | None = None) -> int:
     for result in results:
         if result.explanation:
             say(f"{result.model}: {result.explanation}")
-    ok = [result for result in results if result.status == "ok"]
-    if ok:
-        latencies = [result.latency_ms for result in ok]
-        say(
-            f"ok {len(ok)}/{len(results)}; p50 {statistics.median(latencies):.0f} ms; "
-            f"slowest {max(latencies)} ms"
-        )
+    answered, total = _report_latencies(results)
     if args.out is not None:
         write_output(args.out, sentence, expected, results)
         say(f"written: {args.out}")
-    return 0 if len(ok) == len(results) else 1
+    return 0 if answered == total else 1
 
 
 if __name__ == "__main__":
