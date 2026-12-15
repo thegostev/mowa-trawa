@@ -668,3 +668,41 @@ def test_group_override_without_schedule_keeps_the_mode_default(tmp_path):
         kind=ScheduleKind.DAILY, weekday=None, hour=20, minute=0
     )
     assert effective.settings == {"source": "folder"}
+
+
+def test_group_schedule_applies_to_a_mode_with_no_shared_schedule(tmp_path):
+    path = _write(
+        tmp_path / "c.toml",
+        MINIMAL_LLM
+        + "[groups.g]\n"
+        + '[groups.g.modes.picture]\nschedule = "weekly sun 11:15"\n',
+    )
+    cfg = load_config(path, load_secrets=False)
+
+    assert cfg.for_group(cfg.groups["g"]).mode_config("picture").schedule == ModeSchedule(
+        kind=ScheduleKind.WEEKLY, weekday="sun", hour=11, minute=15
+    )
+
+
+def test_schedule_is_not_left_in_settings(tmp_path):
+    cfg = load_config(_write(tmp_path / "c.toml", SCHEDULE_GROUP_TOML), load_secrets=False)
+
+    assert "schedule" not in cfg.mode_config("flashcards").settings
+    assert "schedule" not in cfg.groups["g"].modes["flashcards"].settings
+
+
+def test_bad_group_schedule_names_the_group_path(tmp_path):
+    path = _write(
+        tmp_path / "c.toml",
+        MINIMAL_LLM + "[groups.g]\n" + '[groups.g.modes.picture]\nschedule = "daily 25:00"\n',
+    )
+
+    with pytest.raises(ConfigError, match=r"groups\.g\.modes\.picture") as excinfo:
+        load_config(path, load_secrets=False)
+    assert "25:00" in str(excinfo.value)
+
+
+def test_real_config_example_shows_both_schedule_forms():
+    cfg = load_config(REPO_CONFIG, load_secrets=False)
+    assert cfg.mode_config("flashcards").schedule.kind is ScheduleKind.DAILY
+    assert cfg.mode_config("heartbeat").schedule.kind is ScheduleKind.WEEKLY
