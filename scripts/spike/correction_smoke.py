@@ -5,23 +5,17 @@ every shortlisted model, prints each answer next to its latency, and marks wheth
 matches the golden set's verified correction. Latency is the point: a daily session has
 a 15-minute budget, so a model that answers in 20 s is not a per-message option.
 
-Model ids come from ``scripts/benchmark/data/models.toml``. The ticket's ``:cloud``
-website tags do not resolve on the OpenAI-compatible endpoint; ``python -m
-scripts.benchmark --list-models`` shows what the endpoint actually serves. The job's
-fallback model is switched off for the run, so a dead shortlisted model shows as an
-error instead of being silently answered by gemma4:31b.
-
-Every attempt also lands in the ``llm_calls`` log under job ``smoke:correction``:
-
-    SELECT model, status, latency_ms FROM llm_calls
-    WHERE job = 'smoke:correction' ORDER BY id;
+Model ids come from ``scripts/benchmark/data/models.toml``: the ticket's ``:cloud``
+website tags do not resolve on the OpenAI-compatible endpoint. The job's fallback model
+is switched off for the run, so a dead shortlisted model shows as an error instead of
+being silently answered by gemma4:31b. Every attempt lands in ``llm_calls`` under job
+``smoke:correction`` (latency_ms included).
 
 Usage:
     .venv/bin/python scripts/spike/correction_smoke.py --dry-run
     .venv/bin/python scripts/spike/correction_smoke.py
     .venv/bin/python scripts/spike/correction_smoke.py --models glm-5.2 gemma4:31b
-    .venv/bin/python scripts/spike/correction_smoke.py --sentence "Ja jest w domu" \\
-        --out ~/correction-smoke.json
+    .venv/bin/python scripts/spike/correction_smoke.py --out ~/correction-smoke.json
 """
 
 from __future__ import annotations
