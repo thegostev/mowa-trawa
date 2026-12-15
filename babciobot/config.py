@@ -19,6 +19,7 @@ Two things the rest of the codebase depends on and that are easy to get wrong:
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import tomllib
 from collections.abc import Callable, Mapping
@@ -160,11 +161,14 @@ class ModeSchedule:
 class ModeConfig:
     """One mode's ``[modes.<name>]`` table: its on/off switch plus mode-specific knobs.
 
-    ``settings`` holds every key except ``enabled`` unchanged, so a mode can grow its own
-    knobs without changing this parser. An unlisted mode is enabled with no settings.
+    ``settings`` holds every key except ``enabled`` and ``schedule`` unchanged, so a mode
+    can grow its own knobs without changing this parser. ``schedule`` is typed so the
+    scheduler reads a parsed value, not a string. An unlisted mode is enabled with no
+    settings and no schedule.
     """
 
     enabled: bool = True
+    schedule: ModeSchedule | None = None
     settings: Mapping[str, object] = field(default_factory=dict)
 
 
@@ -632,6 +636,38 @@ def _parse_chats(
     return ChatsConfig(group=group, dms=dms)
 
 
+_SCHEDULE_TIME = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+
+
+def _parse_schedule(value: object, where: str) -> ModeSchedule:
+    """Parse ``daily HH:MM`` into a ModeSchedule.
+
+    Args:
+        value: The raw TOML value; only a string in that form is accepted.
+        where: The config table's path (e.g. ``[modes.flashcards]``), named in the error.
+
+    Raises:
+        ConfigError: naming the bad value and the accepted form.
+    """
+    parts = value.strip().lower().split() if isinstance(value, str) else []
+    match = (
+        _SCHEDULE_TIME.match(parts[1])
+        if len(parts) == 2 and parts[0] == ScheduleKind.DAILY
+        else None
+    )
+    if match is None:
+        raise ConfigError(
+            f"Bad schedule {value!r} in {where}: use \"daily HH:MM\", 24-hour clock, "
+            f"e.g. \"daily 07:30\"."
+        )
+    return ModeSchedule(
+        kind=ScheduleKind.DAILY,
+        weekday=None,
+        hour=int(match.group(1)),
+        minute=int(match.group(2)),
+    )
+
+
 def _parse_group_modes(slug: str, raw: object) -> dict[str, ModeOverride]:
     """Build one group's per-plugin overrides from its ``modes`` sub-tables.
 
@@ -856,22 +892,32 @@ def _parse_modes(raw: dict[str, object]) -> dict[str, ModeConfig]:
     """Build the mode table from ``[modes.<name>]`` sub-tables.
 
     Raises:
-        ConfigError: if a mode's body is not a table or ``enabled`` is not a boolean.
+        ConfigError: if a mode's body is not a table, ``enabled`` is not a boolean, or
+            ``schedule`` is malformed.
     """
     modes: dict[str, ModeConfig] = {}
     for name, body in raw.items():
         if not isinstance(body, dict):
             raise ConfigError(
                 f"[modes.{name}] must be a table with an 'enabled' boolean and, "
-                f"optionally, mode-specific knobs."
+                f"optionally, a 'schedule' and mode-specific knobs."
             )
         enabled = body.get("enabled", True)
         if not isinstance(enabled, bool):
             raise ConfigError(
                 f"[modes.{name}] enabled must be true or false, got {enabled!r}."
             )
-        settings = {str(key): value for key, value in body.items() if key != "enabled"}
-        modes[str(name)] = ModeConfig(enabled=enabled, settings=settings)
+        schedule = (
+            _parse_schedule(body["schedule"], f"[modes.{name}]")
+            if "schedule" in body
+            else None
+        )
+        settings = {
+            str(key): value
+            for key, value in body.items()
+            if key not in ("enabled", "schedule")
+        }
+        modes[str(name)] = ModeConfig(enabled=enabled, schedule=schedule, settings=settings)
     return modes
 
 

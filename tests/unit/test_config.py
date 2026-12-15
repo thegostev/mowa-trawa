@@ -554,6 +554,10 @@ def test_fallback_that_is_not_a_table_raises(tmp_path):
 # --- per-mode schedule (LAG-1430) ----------------------------------------------------
 
 
+def _schedule_toml(schedule_line: str) -> str:
+    return MINIMAL_LLM + f"[modes.flashcards]\nenabled = true\n{schedule_line}\n"
+
+
 def test_mode_schedule_is_a_frozen_value():
     """Both forms share one typed value; nothing can change it after parsing."""
     schedule = ModeSchedule(kind=ScheduleKind.WEEKLY, weekday="mon", hour=18, minute=5)
@@ -562,3 +566,36 @@ def test_mode_schedule_is_a_frozen_value():
     )
     with pytest.raises(dataclasses.FrozenInstanceError):
         schedule.hour = 8  # type: ignore[misc]
+
+
+def test_mode_without_schedule_has_none(tmp_path):
+    path = _write(tmp_path / "c.toml", MINIMAL_LLM + "[modes.flashcards]\nenabled = true\n")
+    assert load_config(path, load_secrets=False).mode_config("flashcards").schedule is None
+
+
+def test_daily_schedule_parses_into_a_frozen_mode_schedule(tmp_path):
+    cfg = load_config(_write(tmp_path / "c.toml", _schedule_toml('schedule = "daily 07:30"')),
+                      load_secrets=False)
+
+    assert cfg.mode_config("flashcards").schedule == ModeSchedule(
+        kind=ScheduleKind.DAILY, weekday=None, hour=7, minute=30
+    )
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["daily 24:00", "daily 07:60", "daily 7:30", "daily 07:30:00", "daily"],
+)
+def test_bad_schedule_names_the_value(tmp_path, bad):
+    path = _write(tmp_path / "c.toml", _schedule_toml(f'schedule = "{bad}"'))
+
+    with pytest.raises(ConfigError, match="Bad schedule") as excinfo:
+        load_config(path, load_secrets=False)
+    assert repr(bad) in str(excinfo.value)
+
+
+def test_non_string_schedule_raises(tmp_path):
+    path = _write(tmp_path / "c.toml", _schedule_toml("schedule = 730"))
+
+    with pytest.raises(ConfigError, match="Bad schedule 730"):
+        load_config(path, load_secrets=False)
