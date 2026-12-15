@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import argparse
+import dataclasses
+import statistics
 import sys
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 # Run as `python scripts/spike/correction_smoke.py`: repo root on sys.path.
@@ -13,14 +17,17 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from babciobot.config import Config, ConfigError, load_config
 from babciobot.llm.client import LLMClient, LlmClientError
 from babciobot.llm.schemas import Correction
-from scripts.benchmark.golden import normalise
+from scripts.benchmark.golden import GoldenSetError, load_golden_set, normalise
 from scripts.benchmark.prompts import build_correction_messages
-from scripts.benchmark.runner import ModelSpec
+from scripts.benchmark.runner import BenchmarkError, ModelSpec, load_models, resolve_models
 
 #: Written to ``llm_calls``, separate from the bot's and the benchmark's traffic.
 JOB_NAME = "smoke:correction"
+
+DEFAULT_GOLDEN = Path("data/golden/corrections.jsonl")
 
 
 @dataclass(frozen=True)
@@ -110,3 +117,88 @@ def render_table(
             f"| {_cell(result)} |"
         )
     return "\n".join(lines)
+
+
+def say(message: str) -> None:
+    """Print one timestamped line."""
+    stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    print(f"[{stamp}] {message}", flush=True)
+
+
+def without_fallbacks(config: Config) -> Config:
+    """Return ``config`` with ``[models.fallback]`` emptied, so no model is masked."""
+    return dataclasses.replace(config, model_fallbacks={})
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Build the argument parser."""
+    parser = argparse.ArgumentParser(
+        prog="correction_smoke.py",
+        description="LAG-256: one Polish correction through each shortlisted model.",
+    )
+    parser.add_argument(
+        "--models", nargs="+", default=None, help="Model ids (default: the shortlist defaults)."
+    )
+    parser.add_argument("--models-file", type=Path, default=None, help="Alternative shortlist TOML.")
+    parser.add_argument(
+        "--sentence", default=None, help="Sentence to correct (default: the first golden record)."
+    )
+    parser.add_argument(
+        "--golden", type=Path, default=DEFAULT_GOLDEN, help="Golden set for the default sentence."
+    )
+    parser.add_argument("--config", default="config.toml", help="Path to config.toml.")
+    parser.add_argument("--dry-run", action="store_true", help="Print the plan; make no API calls.")
+    return parser
+
+
+def _golden_sentence(args: argparse.Namespace) -> tuple[str, str | None, list[str]]:
+    """Return the sentence to correct, its verified answer, and accepted alternatives."""
+    if args.sentence is not None:
+        return str(args.sentence), None, []
+    record = load_golden_set(args.golden, limit=1)[0]
+    return record.input, record.corrected, list(record.acceptable_alternatives)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the smoke test; returns 0 when every model answered, 1 on a failed model, 2 on bad setup."""
+    args = build_parser().parse_args(argv)
+    try:
+        config = load_config(args.config)
+        models = resolve_models(args.models, load_models(args.models_file))
+        sentence, expected, alternatives = _golden_sentence(args)
+    except (ConfigError, BenchmarkError, GoldenSetError) as exc:
+        print(f"correction_smoke: {exc}", file=sys.stderr)
+        return 2
+
+    say(f"models   : {', '.join(model.id for model in models)}")
+    say(f"sentence : {sentence}")
+    if expected is not None:
+        say(f"expected : {expected}")
+    if args.dry_run:
+        say("dry run: no API calls made, nothing spent.")
+        return 0
+
+    client = LLMClient(without_fallbacks(config))
+    try:
+        results = run_smoke(client, models, sentence)
+    finally:
+        client.close()
+
+    print()
+    print(render_table(results, expected=expected, alternatives=alternatives))
+    print()
+    for result in results:
+        if result.explanation:
+            say(f"{result.model}: {result.explanation}")
+    ok = [result for result in results if result.status == "ok"]
+    if ok:
+        latencies = [result.latency_ms for result in ok]
+        say(
+            f"ok {len(ok)}/{len(results)}; p50 {statistics.median(latencies):.0f} ms; "
+            f"slowest {max(latencies)} ms"
+        )
+    return 0 if len(ok) == len(results) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
