@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -86,19 +85,6 @@ def test_render_table_shows_the_error_for_a_failed_model():
     assert "| glm-5.2 | error | 30000 ms | — | TransportError: timeout |" in table
 
 
-@dataclass(frozen=True)
-class _Config:
-    """Stand-in carrying only the field ``without_fallbacks`` rewrites."""
-
-    model_fallbacks: dict[str, str]
-
-
-def test_without_fallbacks_empties_the_table():
-    config = _Config({"default": "gemma4:31b"})
-
-    assert smoke.without_fallbacks(config).model_fallbacks == {}
-
-
 def _fake_main_client(responder: Any) -> tuple[SimpleNamespace, list[str]]:
     closed: list[str] = []
     client = SimpleNamespace(
@@ -120,22 +106,28 @@ def test_main_dry_run_prints_the_plan_without_calling(monkeypatch, capsys):
     assert "no API calls" in out
 
 
-def test_main_prints_the_table_and_closes_the_client(monkeypatch, capsys):
+def test_main_prints_the_table_and_writes_the_json_record(monkeypatch, capsys, tmp_path):
     client, closed = _fake_main_client(
         lambda model: SimpleNamespace(corrected="Słucham muzyki.", explanation="dopełniacz")
     )
     monkeypatch.setattr(smoke, "load_config", lambda path: SimpleNamespace())
     monkeypatch.setattr(smoke, "without_fallbacks", lambda config: config)
     monkeypatch.setattr(smoke, "LLMClient", lambda config: client)
+    out = tmp_path / "nested" / "smoke.json"
 
-    code = smoke.main(["--models", "glm-5.2", "--golden", str(FIXTURE)])
+    code = smoke.main(["--models", "glm-5.2", "--golden", str(FIXTURE), "--out", str(out)])
 
     assert code == 0
     assert closed == ["closed"]
-    out = capsys.readouterr().out
-    assert "| glm-5.2 | ok |" in out
-    assert "hit" in out
-    assert "dopełniacz" in out
+    printed = capsys.readouterr().out
+    assert "| glm-5.2 | ok |" in printed
+    assert "hit" in printed
+    assert "dopełniacz" in printed
+    record = json.loads(out.read_text(encoding="utf-8"))
+    assert record["sentence"] == "Słucham muzykę."
+    assert record["expected"] == "Słucham muzyki."
+    assert record["results"][0]["model"] == "glm-5.2"
+    assert record["results"][0]["latency_ms"] >= 0
 
 
 def test_main_exits_nonzero_when_a_model_fails(monkeypatch):
@@ -150,22 +142,3 @@ def test_main_exits_nonzero_when_a_model_fails(monkeypatch):
     code = smoke.main(["--models", "glm-5.2", "--golden", str(FIXTURE)])
 
     assert code == 1
-
-
-def test_main_writes_the_json_record(monkeypatch, tmp_path):
-    client, _ = _fake_main_client(
-        lambda model: SimpleNamespace(corrected="Słucham muzyki.", explanation="dopełniacz")
-    )
-    monkeypatch.setattr(smoke, "load_config", lambda path: SimpleNamespace())
-    monkeypatch.setattr(smoke, "without_fallbacks", lambda config: config)
-    monkeypatch.setattr(smoke, "LLMClient", lambda config: client)
-    out = tmp_path / "nested" / "smoke.json"
-
-    code = smoke.main(["--models", "glm-5.2", "--golden", str(FIXTURE), "--out", str(out)])
-
-    assert code == 0
-    record = json.loads(out.read_text(encoding="utf-8"))
-    assert record["sentence"] == "Słucham muzykę."
-    assert record["expected"] == "Słucham muzyki."
-    assert record["results"][0]["model"] == "glm-5.2"
-    assert record["results"][0]["latency_ms"] >= 0

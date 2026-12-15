@@ -11,11 +11,7 @@ is switched off for the run, so a dead shortlisted model shows as an error inste
 being silently answered by gemma4:31b. Every attempt lands in ``llm_calls`` under job
 ``smoke:correction`` (latency_ms included).
 
-Usage:
-    .venv/bin/python scripts/spike/correction_smoke.py --dry-run
-    .venv/bin/python scripts/spike/correction_smoke.py
-    .venv/bin/python scripts/spike/correction_smoke.py --models glm-5.2 gemma4:31b
-    .venv/bin/python scripts/spike/correction_smoke.py --out ~/correction-smoke.json
+Usage: ``.venv/bin/python scripts/spike/correction_smoke.py [--dry-run] [--models ID ...] [--out PATH]``
 """
 
 from __future__ import annotations
