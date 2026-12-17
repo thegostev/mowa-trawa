@@ -40,57 +40,32 @@ TEMPLATE_PATH = (
 )
 
 
-def test_template_has_placeholders_and_no_keep_alive():
+def test_template_placeholders_and_safety():
     text = TEMPLATE_PATH.read_text(encoding="utf-8")
-    for placeholder in (
-        "__LABEL__",
-        "__REPO_ROOT__",
-        "__MODE__",
-        "__GROUP__",
-        "__HOUR__",
-        "__MINUTE__",
-        "__WEEKDAY_LINE__",
-        "__LOG_DIR__",
-    ):
-        assert placeholder in text
-    assert "KeepAlive" not in text
-    assert "RunAtLoad" not in text
-
-
-def test_label_without_group_is_the_legacy_bare_form():
-    assert label_for("flashcards") == "com.babciobot.flashcards"
-
-
-def test_label_includes_the_group_slug_when_given():
-    assert label_for("flashcards", "ania-piotr") == "com.babciobot.flashcards.ania-piotr"
-
-
-def test_daily_calendar_interval_is_hour_and_minute():
-    schedule = ModeSchedule(kind=ScheduleKind.DAILY, weekday=None, hour=7, minute=30)
-    assert calendar_interval(schedule) == {"Hour": 7, "Minute": 30}
-
-
-@pytest.mark.parametrize(
-    ("weekday", "launchd_weekday"),
-    [("mon", 1), ("tue", 2), ("wed", 3), ("thu", 4), ("fri", 5), ("sat", 6), ("sun", 0)],
-)
-def test_weekly_calendar_interval_adds_the_launchd_weekday(weekday, launchd_weekday):
-    schedule = ModeSchedule(
-        kind=ScheduleKind.WEEKLY, weekday=weekday, hour=19, minute=0
+    tokens = (
+        "__LABEL__", "__REPO_ROOT__", "__MODE__", "__GROUP__",
+        "__HOUR__", "__MINUTE__", "__WEEKDAY_LINE__", "__LOG_DIR__",
     )
-    assert calendar_interval(schedule) == {
-        "Hour": 19,
-        "Minute": 0,
-        "Weekday": launchd_weekday,
-    }
+    for token in tokens:
+        assert token in text
+    assert "KeepAlive" not in text and "RunAtLoad" not in text
 
 
-def _daily(hour: int = 7, minute: int = 30) -> ModeSchedule:
-    return ModeSchedule(kind=ScheduleKind.DAILY, weekday=None, hour=hour, minute=minute)
+def test_labels_and_calendar_intervals():
+    assert label_for("flashcards") == "com.babciobot.flashcards"
+    assert label_for("flashcards", "ania-piotr") == "com.babciobot.flashcards.ania-piotr"
+    assert calendar_interval(ModeSchedule(ScheduleKind.DAILY, None, 7, 30)) == {"Hour": 7, "Minute": 30}
+    for index, day in enumerate(("mon", "tue", "wed", "thu", "fri", "sat", "sun"), start=1):
+        weekly = ModeSchedule(ScheduleKind.WEEKLY, day, 19, 0)
+        assert calendar_interval(weekly) == {"Hour": 19, "Minute": 0, "Weekday": index % 7}
 
 
-def _weekly(weekday: str = "sun", hour: int = 19, minute: int = 0) -> ModeSchedule:
-    return ModeSchedule(kind=ScheduleKind.WEEKLY, weekday=weekday, hour=hour, minute=minute)
+def _daily() -> ModeSchedule:
+    return ModeSchedule(ScheduleKind.DAILY, None, 7, 30)
+
+
+def _weekly(day: str = "sun") -> ModeSchedule:
+    return ModeSchedule(ScheduleKind.WEEKLY, day, 19, 0)
 
 
 def test_render_daily_plist_runs_run_mode_for_the_group():

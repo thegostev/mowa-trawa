@@ -165,10 +165,6 @@ def install_help(jobs: list[ScheduledJob], config_path: Path) -> str:
         target = f"~/Library/LaunchAgents/{job.label}.plist"
         lines.append(f"  plutil -lint {target}")
         lines.append(f"  launchctl bootstrap gui/$(id -u) {target}")
-    lines.append("Reload after changing config.toml (repeat per label):")
-    for job in jobs:
-        lines.append(f"  launchctl bootout gui/$(id -u)/{job.label} 2>/dev/null || true")
-        lines.append(f"  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/{job.label}.plist")
     return "\n".join(lines) + "\n"
 
 
