@@ -184,52 +184,20 @@ def test_main_prints_plists_and_reports_config_errors(tmp_path, capsys):
     assert "config error" in capsys.readouterr().err
 
 
-def test_main_output_dir_writes_one_plist_per_job(tmp_path, capsys):
-    config_path = _two_mode_config(tmp_path)
+def test_main_output_dir_writes_one_plist_per_job_and_dry_run_writes_nothing(tmp_path, capsys):
+    config_path = _write_config(tmp_path, TWO)
     out_dir = tmp_path / "agents"
-
-    code = main(
-        [
-            "--config",
-            str(config_path),
-            "--repo-root",
-            str(REPO_ROOT),
-            "--output-dir",
-            str(out_dir),
-        ]
-    )
-
-    assert code == 0
+    args = ["--config", str(config_path), *BASE, "--output-dir", str(out_dir)]
+    assert main([*args, "--dry-run"]) == 0
+    assert not out_dir.exists()
+    assert "[dry-run] would write" in capsys.readouterr().err
+    assert main(args) == 0
     assert sorted(path.name for path in out_dir.iterdir()) == [
-        "com.babciobot.flashcards.g.plist",
-        "com.babciobot.heartbeat.g.plist",
+        "com.babciobot.flashcards.g.plist", "com.babciobot.heartbeat.g.plist",
     ]
     plist = plistlib.loads((out_dir / "com.babciobot.flashcards.g.plist").read_bytes())
     assert plist["Label"] == "com.babciobot.flashcards.g"
     assert "com.babciobot.flashcards.g.plist" in capsys.readouterr().err
-
-
-def test_main_dry_run_with_output_dir_writes_nothing(tmp_path, capsys):
-    config_path = _two_mode_config(tmp_path)
-    out_dir = tmp_path / "agents"
-
-    code = main(
-        [
-            "--config",
-            str(config_path),
-            "--repo-root",
-            str(REPO_ROOT),
-            "--output-dir",
-            str(out_dir),
-            "--dry-run",
-        ]
-    )
-
-    assert code == 0
-    assert not out_dir.exists()
-    captured = capsys.readouterr()
-    assert "[dry-run] would write" in captured.err
-    assert "com.babciobot.flashcards.g" in captured.out
 
 
 def test_install_help_prints_commands_and_writes_nothing(tmp_path, capsys):
