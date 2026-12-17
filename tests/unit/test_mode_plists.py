@@ -89,10 +89,7 @@ def test_jobs_skip_disabled_and_apply_group_overrides(tmp_path):
     ]
     first = _parse(jobs[0].plist)
     assert first["ProgramArguments"] == [f"{REPO_ROOT}/bin/run-mode", "flashcards", "--group", "ania-piotr"]
-    assert _parse(jobs[0].plist)["StartCalendarInterval"] == {"Hour": 19, "Minute": 45, "Weekday": 5}
-
-
-def test_legacy_main_group_and_shipped_example(tmp_path):
+    assert first["StartCalendarInterval"] == {"Hour": 19, "Minute": 45, "Weekday": 5}
     legacy = render_jobs(_load(tmp_path, "[modes.flashcards]\nschedule = 'daily 07:30'\n"), repo_root=REPO_ROOT)
     assert [j.label for j in legacy] == ["com.babciobot.flashcards"]
     assert _parse(legacy[0].plist)["ProgramArguments"] == [f"{REPO_ROOT}/bin/run-mode", "flashcards", "--group", "main"]
