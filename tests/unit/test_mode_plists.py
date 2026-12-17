@@ -13,8 +13,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
-
 from babciobot.config import ModeSchedule, ScheduleKind, load_config
 from scripts.render_mode_plists import (
     calendar_interval,
@@ -201,21 +199,10 @@ def test_main_output_dir_writes_one_plist_per_job_and_dry_run_writes_nothing(tmp
 
 
 def test_install_help_prints_commands_and_writes_nothing(tmp_path, capsys):
-    config_path = _two_mode_config(tmp_path)
+    config_path = _write_config(tmp_path, TWO)
     out_dir = tmp_path / "agents"
-
-    code = main(
-        [
-            "--config",
-            str(config_path),
-            "--output-dir",
-            str(out_dir),
-            "--install-help",
-        ]
-    )
-
-    assert code == 0
-    assert not out_dir.exists()
+    code = main(["--config", str(config_path), *BASE, "--output-dir", str(out_dir), "--install-help"])
+    assert code == 0 and not out_dir.exists()
     out = capsys.readouterr().out
     for label in ("com.babciobot.flashcards.g", "com.babciobot.heartbeat.g"):
         target = f"~/Library/LaunchAgents/{label}.plist"
@@ -224,26 +211,16 @@ def test_install_help_prints_commands_and_writes_nothing(tmp_path, capsys):
 
 
 def test_install_help_says_nothing_to_install_without_jobs(tmp_path, capsys):
-    config_path = _write_config(
-        tmp_path, "[modes.flashcards]\nenabled = false\nschedule = 'daily 07:30'\n"
-    )
-
-    assert main(["--config", str(config_path), "--install-help"]) == 0
+    path = _write_config(tmp_path, "[modes.flashcards]\nenabled = false\nschedule = 'daily 07:30'\n")
+    assert main(["--config", str(path), "--install-help"]) == 0
     assert "nothing to install" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize(
-    ("target", "expected_flag"),
-    [("schedule-plists", "--config config.toml"), ("schedule-install-help", "--install-help")],
-)
-def test_makefile_exposes_the_print_only_schedule_targets(target, expected_flag):
+def test_makefile_exposes_the_print_only_schedule_targets():
     make = shutil.which("make")
     assert make is not None
-
-    result = subprocess.run(
-        [make, "-n", target], cwd=REPO_ROOT, capture_output=True, text=True, check=False
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert "scripts/render_mode_plists.py" in result.stdout
-    assert expected_flag in result.stdout
+    targets = (("schedule-plists", "--config config.toml"), ("schedule-install-help", "--install-help"))
+    for target, flag in targets:
+        result = subprocess.run([make, "-n", target], cwd=REPO_ROOT, capture_output=True, text=True, check=False)
+        assert result.returncode == 0, result.stderr
+        assert "scripts/render_mode_plists.py" in result.stdout and flag in result.stdout
