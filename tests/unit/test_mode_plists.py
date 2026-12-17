@@ -332,3 +332,35 @@ def test_main_dry_run_with_output_dir_writes_nothing(tmp_path, capsys):
     captured = capsys.readouterr()
     assert "[dry-run] would write" in captured.err
     assert "com.babciobot.flashcards.g" in captured.out
+
+
+def test_install_help_prints_commands_and_writes_nothing(tmp_path, capsys):
+    config_path = _two_mode_config(tmp_path)
+    out_dir = tmp_path / "agents"
+
+    code = main(
+        [
+            "--config",
+            str(config_path),
+            "--output-dir",
+            str(out_dir),
+            "--install-help",
+        ]
+    )
+
+    assert code == 0
+    assert not out_dir.exists()
+    out = capsys.readouterr().out
+    for label in ("com.babciobot.flashcards.g", "com.babciobot.heartbeat.g"):
+        target = f"~/Library/LaunchAgents/{label}.plist"
+        assert f"plutil -lint {target}" in out
+        assert f"launchctl bootstrap gui/$(id -u) {target}" in out
+
+
+def test_install_help_says_nothing_to_install_without_jobs(tmp_path, capsys):
+    config_path = _write_config(
+        tmp_path, "[modes.flashcards]\nenabled = false\nschedule = 'daily 07:30'\n"
+    )
+
+    assert main(["--config", str(config_path), "--install-help"]) == 0
+    assert "nothing to install" in capsys.readouterr().out

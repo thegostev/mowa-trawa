@@ -184,7 +184,35 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         action="store_true",
         help="With --output-dir, print the targets and plists instead of writing.",
     )
+    parser.add_argument(
+        "--install-help",
+        action="store_true",
+        help="Print the human install commands for the rendered jobs; runs none.",
+    )
     return parser.parse_args(argv)
+
+
+def install_help(jobs: list[ScheduledJob], config_path: Path) -> str:
+    """Return the human install commands for ``jobs``; never runs or writes anything."""
+    if not jobs:
+        return f"No enabled modes have a schedule in {config_path}; nothing to install.\n"
+    lines = [
+        "One-time install (human; runs none of these):",
+        "  mkdir -p logs ~/Library/LaunchAgents",
+        "  .venv/bin/python scripts/render_mode_plists.py "
+        f"--config {config_path} --output-dir ~/Library/LaunchAgents",
+    ]
+    for job in jobs:
+        target = f"~/Library/LaunchAgents/{job.label}.plist"
+        lines.append(f"  plutil -lint {target}")
+        lines.append(f"  launchctl bootstrap gui/$(id -u) {target}")
+    lines.append("Reload after changing config.toml (repeat per label):")
+    for job in jobs:
+        lines.append(f"  launchctl bootout gui/$(id -u)/{job.label} 2>/dev/null || true")
+        lines.append(
+            f"  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/{job.label}.plist"
+        )
+    return "\n".join(lines) + "\n"
 
 
 def _emit(jobs: list[ScheduledJob], *, output_dir: Path | None, dry_run: bool) -> None:
@@ -223,6 +251,9 @@ def main(argv: list[str] | None = None) -> int:
     except (FileNotFoundError, ValueError) as exc:
         print(f"render error: {exc}", file=sys.stderr)
         return 2
+    if args.install_help:
+        sys.stdout.write(install_help(jobs, args.config))
+        return 0
     _emit(jobs, output_dir=args.output_dir, dry_run=args.dry_run)
     return 0
 
