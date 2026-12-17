@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
 """Render one launchd calendar plist per scheduled, enabled mode (LAG-1431).
 
-Turns each enabled mode's parsed ``schedule`` in every group into a
-``StartCalendarInterval`` job (Hour/Minute, plus launchd Weekday for weekly). Labels are
-``com.babciobot.<mode>.<group>`` for explicit groups and ``com.babciobot.<mode>`` for the
-legacy ``main`` group; disabled or unscheduled modes are skipped. Print-only by default;
-``--output-dir`` writes ``<label>.plist`` per job and ``--dry-run`` writes nothing.
+Labels are ``com.babciobot.<mode>.<group>`` for explicit groups and ``com.babciobot.<mode>``
+for the legacy ``main`` group; disabled or unscheduled modes are skipped. Print-only by
+default; ``--output-dir`` writes ``<label>.plist`` per job and ``--dry-run`` writes nothing.
 """
 
 from __future__ import annotations
@@ -63,12 +61,7 @@ def render_plist(
     repo_root: Path = REPO_ROOT,
     log_dir: Path | None = None,
 ) -> str:
-    """Render one mode-run launchd plist from the committed template.
-
-    Raises:
-        FileNotFoundError: if the template is missing.
-        ValueError: if any ``__PLACEHOLDER__`` is left unreplaced.
-    """
+    """Render one mode-run plist from the template; raise on a missing file or placeholder."""
     root = repo_root.expanduser().resolve()
     logs = (log_dir.expanduser() if log_dir else root / "logs").resolve()
     interval = calendar_interval(schedule)
