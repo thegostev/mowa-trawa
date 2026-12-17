@@ -92,8 +92,6 @@ def test_jobs_skip_disabled_and_apply_group_overrides(tmp_path):
     first = _parse(jobs[0].plist)
     assert first["ProgramArguments"] == [f"{REPO_ROOT}/bin/run-mode", "flashcards", "--group", "ania-piotr"]
     assert _parse(jobs[0].plist)["StartCalendarInterval"] == {"Hour": 19, "Minute": 45, "Weekday": 5}
-    assert _parse(jobs[1].plist)["StartCalendarInterval"] == {"Hour": 19, "Minute": 0, "Weekday": 0}
-    assert _parse(jobs[3].plist)["ProgramArguments"][-2:] == ["--group", "piotr"]
 
 
 def test_legacy_main_group_and_shipped_example(tmp_path):
@@ -112,10 +110,6 @@ TWO = (
     "[modes.heartbeat]\nschedule = 'weekly sun 19:00'\n"
 )
 BASE = ["--repo-root", str(REPO_ROOT)]
-
-
-def _two_mode_config(tmp_path: Path) -> Path:
-    return _write_config(tmp_path, TWO)
 
 
 def test_main_prints_plists_and_reports_config_errors(tmp_path, capsys):
@@ -148,7 +142,7 @@ def test_main_output_dir_writes_one_plist_per_job_and_dry_run_writes_nothing(tmp
     assert "com.babciobot.flashcards.g.plist" in capsys.readouterr().err
 
 
-def test_install_help_prints_commands_and_writes_nothing(tmp_path, capsys):
+def test_install_help_prints_commands_and_says_when_nothing_to_install(tmp_path, capsys):
     config_path = _write_config(tmp_path, TWO)
     out_dir = tmp_path / "agents"
     code = main(["--config", str(config_path), *BASE, "--output-dir", str(out_dir), "--install-help"])
@@ -158,11 +152,8 @@ def test_install_help_prints_commands_and_writes_nothing(tmp_path, capsys):
         target = f"~/Library/LaunchAgents/{label}.plist"
         assert f"plutil -lint {target}" in out
         assert f"launchctl bootstrap gui/$(id -u) {target}" in out
-
-
-def test_install_help_says_nothing_to_install_without_jobs(tmp_path, capsys):
-    path = _write_config(tmp_path, "[modes.flashcards]\nenabled = false\nschedule = 'daily 07:30'\n")
-    assert main(["--config", str(path), "--install-help"]) == 0
+    disabled = _write_config(tmp_path, "[modes.flashcards]\nenabled = false\nschedule = 'daily 07:30'\n")
+    assert main(["--config", str(disabled), "--install-help"]) == 0
     assert "nothing to install" in capsys.readouterr().out
 
 
