@@ -68,7 +68,9 @@ healthchecks.io while polling works, and `run-mode` pings its mode's check on ex
 `scripts/rating_sheet_merge.py` merges Alex's filled telc rating sheet into the six
 synthetic writing samples (LAG-1199, agreement mode needs human scores);
 `scripts/spike/voice_smoke.py` re-checks the Superwhisper `Mowa` mode
-(`docs/superwhisper-mowa-mode.md`). `prompts/` holds the coach persona and the mode prompts.
+(`docs/superwhisper-mowa-mode.md`); `scripts/spike/correction_smoke.py` sends one Polish
+correction through each shortlisted model and records its latency (LAG-256).
+`prompts/` holds the coach persona and the mode prompts.
 Built learner commands: `/start`, `/status`, `/zglos`. Planned: `/dalej`, `/koniec`,
 `/pomoc`, free chat, ask on return (LAG-1195, LAG-1196).
 
