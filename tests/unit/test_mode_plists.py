@@ -1,8 +1,4 @@
-"""Offline checks for the per-mode launchd calendar jobs (LAG-1431).
-
-Nothing here installs or starts a job: plists are rendered from temp config files,
-parsed with ``plistlib`` and, on macOS, checked read-only with ``plutil -lint``.
-"""
+"""Offline checks for the per-mode launchd calendar jobs (LAG-1431)."""
 
 from __future__ import annotations
 
@@ -13,37 +9,32 @@ import subprocess
 import sys
 from pathlib import Path
 
-from babciobot.config import ModeSchedule, ScheduleKind, load_config
-from scripts.render_mode_plists import (
-    calendar_interval,
-    label_for,
-    main,
-    render_jobs,
-    render_plist,
-)
+from babciobot.config import Config, ModeSchedule, ScheduleKind, load_config
+from scripts.render_mode_plists import calendar_interval, label_for, main, render_jobs, render_plist
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-MINIMAL_LLM = (
-    "[llm]\nbase_url='x'\ntimeout_seconds=1\nmax_retries=0\nretry_backoff_seconds=0.0\n"
-)
+MINIMAL_LLM = "[llm]\nbase_url='x'\ntimeout_seconds=1\nmax_retries=0\nretry_backoff_seconds=0.0\n"
+TEMPLATE_PATH = REPO_ROOT / "packaging" / "launchd" / "com.babciobot.mode.plist.template"
 
 
 def _write_config(tmp_path: Path, body: str) -> Path:
-    """Write a valid config with the given tables into tmp_path and return its path."""
     path = tmp_path / "config.toml"
     path.write_text(MINIMAL_LLM + body, encoding="utf-8")
     return path
-TEMPLATE_PATH = (
-    REPO_ROOT / "packaging" / "launchd" / "com.babciobot.mode.plist.template"
-)
+
+
+def _load(tmp_path: Path, body: str) -> Config:
+    return load_config(_write_config(tmp_path, body), load_secrets=False)
+
+
+def _parse(text: str) -> dict[str, object]:
+    return plistlib.loads(text.encode("utf-8"))
 
 
 def test_template_placeholders_and_safety():
     text = TEMPLATE_PATH.read_text(encoding="utf-8")
-    tokens = (
-        "__LABEL__", "__REPO_ROOT__", "__MODE__", "__GROUP__",
-        "__HOUR__", "__MINUTE__", "__WEEKDAY_LINE__", "__LOG_DIR__",
-    )
+    tokens = ("__LABEL__", "__MODE__", "__GROUP__", "__HOUR__", "__MINUTE__",
+              "__WEEKDAY_LINE__", "__LOG_DIR__", "__REPO_ROOT__")
     for token in tokens:
         assert token in text
     assert "KeepAlive" not in text and "RunAtLoad" not in text
@@ -52,7 +43,8 @@ def test_template_placeholders_and_safety():
 def test_labels_and_calendar_intervals():
     assert label_for("flashcards") == "com.babciobot.flashcards"
     assert label_for("flashcards", "ania-piotr") == "com.babciobot.flashcards.ania-piotr"
-    assert calendar_interval(ModeSchedule(ScheduleKind.DAILY, None, 7, 30)) == {"Hour": 7, "Minute": 30}
+    daily = ModeSchedule(ScheduleKind.DAILY, None, 7, 30)
+    assert calendar_interval(daily) == {"Hour": 7, "Minute": 30}
     for index, day in enumerate(("mon", "tue", "wed", "thu", "fri", "sat", "sun"), start=1):
         weekly = ModeSchedule(ScheduleKind.WEEKLY, day, 19, 0)
         assert calendar_interval(weekly) == {"Hour": 19, "Minute": 0, "Weekday": index % 7}
