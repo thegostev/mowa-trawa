@@ -158,35 +158,30 @@ def test_legacy_config_uses_main_group_and_example_renders(tmp_path):
     ]
 
 
-def test_main_prints_every_enabled_scheduled_plist(tmp_path, capsys):
-    config_path = _write_config(
-        tmp_path,
-        "[groups.g]\n"
-        "[modes.flashcards]\nschedule = 'daily 07:30'\n"
-        "[modes.picture]\nenabled = false\nschedule = 'daily 12:00'\n",
-    )
-
-    exit_code = main(["--config", str(config_path), "--repo-root", str(REPO_ROOT)])
-
-    assert exit_code == 0
-    out = capsys.readouterr().out
-    assert "<string>com.babciobot.flashcards.g</string>" in out
-    assert "com.babciobot.picture.g" not in out
-    assert "<integer>7</integer>" in out
-
-
-def test_main_missing_config_exits_2_with_message(tmp_path, capsys):
-    assert main(["--config", str(tmp_path / "nope.toml")]) == 2
-    assert "config error" in capsys.readouterr().err
+TWO = (
+    "[groups.g]\n"
+    "[modes.flashcards]\nschedule = 'daily 07:30'\n"
+    "[modes.heartbeat]\nschedule = 'weekly sun 19:00'\n"
+)
+BASE = ["--repo-root", str(REPO_ROOT)]
 
 
 def _two_mode_config(tmp_path: Path) -> Path:
-    return _write_config(
+    return _write_config(tmp_path, TWO)
+
+
+def test_main_prints_plists_and_reports_config_errors(tmp_path, capsys):
+    path = _write_config(
         tmp_path,
-        "[groups.g]\n"
-        "[modes.flashcards]\nschedule = 'daily 07:30'\n"
-        "[modes.heartbeat]\nschedule = 'weekly sun 19:00'\n",
+        "[groups.g]\n[modes.flashcards]\nschedule = 'daily 07:30'\n"
+        "[modes.picture]\nenabled = false\nschedule = 'daily 12:00'\n",
     )
+    assert main(["--config", str(path), *BASE]) == 0
+    out = capsys.readouterr().out
+    assert "<string>com.babciobot.flashcards.g</string>" in out
+    assert "com.babciobot.picture.g" not in out and "<integer>7</integer>" in out
+    assert main(["--config", str(tmp_path / "nope.toml")]) == 2
+    assert "config error" in capsys.readouterr().err
 
 
 def test_main_output_dir_writes_one_plist_per_job(tmp_path, capsys):
