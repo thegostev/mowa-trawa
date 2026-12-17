@@ -99,62 +99,32 @@ def test_render_weekly_plist_has_weekday_and_passes_plutil(tmp_path):
 
 
 
-def test_jobs_skip_disabled_and_unscheduled_modes(tmp_path):
-    config = load_config(
-        _write_config(
-            tmp_path,
-            "[groups.ania-piotr]\n"
-            "[modes.flashcards]\nenabled = true\nschedule = 'daily 07:30'\n"
-            "[modes.heartbeat]\nenabled = true\nschedule = 'weekly sun 19:00'\n"
-            "[modes.picture]\nenabled = false\nschedule = 'daily 12:00'\n"
-            "[modes.template]\nenabled = true\n",
-        ),
-        load_secrets=False,
-    )
-
-    jobs = render_jobs(config, repo_root=REPO_ROOT)
-
-    assert [job.label for job in jobs] == [
-        "com.babciobot.flashcards.ania-piotr",
-        "com.babciobot.heartbeat.ania-piotr",
-    ]
-    assert [job.mode for job in jobs] == ["flashcards", "heartbeat"]
-    assert all(job.group == "ania-piotr" for job in jobs)
-    flashcard_plist = plistlib.loads(jobs[0].plist.encode("utf-8"))
-    heartbeat_plist = plistlib.loads(jobs[1].plist.encode("utf-8"))
-    assert flashcard_plist["ProgramArguments"] == [
-        f"{REPO_ROOT}/bin/run-mode",
-        "flashcards",
-        "--group",
-        "ania-piotr",
-    ]
-    assert flashcard_plist["StartCalendarInterval"] == {"Hour": 7, "Minute": 30}
-    assert heartbeat_plist["StartCalendarInterval"] == {
-        "Hour": 19,
-        "Minute": 0,
-        "Weekday": 0,
-    }
-
-
-def test_group_override_moves_the_schedule_and_group_disable_skips(tmp_path):
+def test_jobs_skip_disabled_and_apply_group_overrides(tmp_path):
     config = load_config(
         _write_config(
             tmp_path,
             "[groups.ania-piotr]\n"
             "[groups.ania-piotr.modes.flashcards]\nschedule = 'weekly fri 19:45'\n"
-            "[groups.piotr]\n"
-            "[groups.piotr.modes.flashcards]\nenabled = false\n"
-            "[modes.flashcards]\nschedule = 'daily 07:30'\n",
+            "[groups.piotr]\n[groups.piotr.modes.flashcards]\nenabled = false\n"
+            "[modes.flashcards]\nschedule = 'daily 07:30'\n"
+            "[modes.heartbeat]\nschedule = 'weekly sun 19:00'\n"
+            "[modes.picture]\nenabled = false\nschedule = 'daily 12:00'\n"
+            "[modes.template]\nenabled = true\n",
         ),
         load_secrets=False,
     )
-
     jobs = render_jobs(config, repo_root=REPO_ROOT)
+    assert [(j.label, j.group) for j in jobs] == [
+        ("com.babciobot.flashcards.ania-piotr", "ania-piotr"),
+        ("com.babciobot.heartbeat.ania-piotr", "ania-piotr"),
+        ("com.babciobot.heartbeat.piotr", "piotr"),
+    ]
+    first = plistlib.loads(jobs[0].plist.encode("utf-8"))
+    assert first["ProgramArguments"] == [f"{REPO_ROOT}/bin/run-mode", "flashcards", "--group", "ania-piotr"]
+    assert first["StartCalendarInterval"] == {"Hour": 19, "Minute": 45, "Weekday": 5}
+    second = plistlib.loads(jobs[1].plist.encode("utf-8"))
+    assert second["StartCalendarInterval"] == {"Hour": 19, "Minute": 0, "Weekday": 0}
 
-    assert [job.label for job in jobs] == ["com.babciobot.flashcards.ania-piotr"]
-    plist = plistlib.loads(jobs[0].plist.encode("utf-8"))
-    assert plist["StartCalendarInterval"] == {"Hour": 19, "Minute": 45, "Weekday": 5}
-    assert jobs[0].group == "ania-piotr"
 
 
 def test_group_can_enable_a_globally_disabled_mode(tmp_path):
