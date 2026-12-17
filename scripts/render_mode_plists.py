@@ -11,6 +11,7 @@ without a schedule are skipped. Print-only by default; ``--output-dir`` writes o
 
 from __future__ import annotations
 
+import argparse
 import re
 import sys
 from dataclasses import dataclass
@@ -24,9 +25,11 @@ if str(REPO_ROOT) not in sys.path:
 from babciobot.config import (
     WEEKDAYS,
     Config,
+    ConfigError,
     GroupConfig,
     ModeSchedule,
     ScheduleKind,
+    load_config,
 )
 
 TEMPLATE_PATH = REPO_ROOT / "packaging" / "launchd" / "com.babciobot.mode.plist.template"
@@ -147,3 +150,50 @@ def render_jobs(
                 ScheduledJob(label=label, mode=mode_name, group=group.slug, plist=plist)
             )
     return jobs
+
+
+def _parse_args(argv: list[str] | None) -> argparse.Namespace:
+    """Parse the command-line flags."""
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=REPO_ROOT / "config.toml",
+        help="Path to config.toml (default: <repo>/config.toml).",
+    )
+    parser.add_argument(
+        "--repo-root",
+        type=Path,
+        default=REPO_ROOT,
+        help="Checkout path to bake into the plists (default: this repo).",
+    )
+    parser.add_argument(
+        "--log-dir",
+        type=Path,
+        default=None,
+        help="Directory for launchd stdout/stderr logs (default: <repo-root>/logs).",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Print the rendered plists, or explain why config could not be read."""
+    args = _parse_args(argv)
+    try:
+        config = load_config(args.config, load_secrets=False)
+        jobs = render_jobs(config, repo_root=args.repo_root, log_dir=args.log_dir)
+    except ConfigError as exc:
+        print(f"config error: {exc}", file=sys.stderr)
+        return 2
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"render error: {exc}", file=sys.stderr)
+        return 2
+    for index, job in enumerate(jobs):
+        if index:
+            print()
+        sys.stdout.write(job.plist)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

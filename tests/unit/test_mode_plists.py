@@ -19,6 +19,7 @@ from babciobot.config import ModeSchedule, ScheduleKind, load_config
 from scripts.render_mode_plists import (
     calendar_interval,
     label_for,
+    main,
     render_jobs,
     render_plist,
 )
@@ -252,3 +253,25 @@ def test_shipped_example_config_renders_its_scheduled_modes():
         "com.babciobot.flashcards.ania-piotr",
         "com.babciobot.heartbeat.ania-piotr",
     ]
+
+
+def test_main_prints_every_enabled_scheduled_plist(tmp_path, capsys):
+    config_path = _write_config(
+        tmp_path,
+        "[groups.g]\n"
+        "[modes.flashcards]\nschedule = 'daily 07:30'\n"
+        "[modes.picture]\nenabled = false\nschedule = 'daily 12:00'\n",
+    )
+
+    exit_code = main(["--config", str(config_path), "--repo-root", str(REPO_ROOT)])
+
+    assert exit_code == 0
+    out = capsys.readouterr().out
+    assert "<string>com.babciobot.flashcards.g</string>" in out
+    assert "com.babciobot.picture.g" not in out
+    assert "<integer>7</integer>" in out
+
+
+def test_main_missing_config_exits_2_with_message(tmp_path, capsys):
+    assert main(["--config", str(tmp_path / "nope.toml")]) == 2
+    assert "config error" in capsys.readouterr().err
