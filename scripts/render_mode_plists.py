@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -20,7 +21,13 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from babciobot.config import WEEKDAYS, ModeSchedule, ScheduleKind
+from babciobot.config import (
+    WEEKDAYS,
+    Config,
+    GroupConfig,
+    ModeSchedule,
+    ScheduleKind,
+)
 
 TEMPLATE_PATH = REPO_ROOT / "packaging" / "launchd" / "com.babciobot.mode.plist.template"
 LABEL_PREFIX = "com.babciobot"
@@ -94,3 +101,49 @@ def render_plist(
     if leftover:
         raise ValueError(f"unrendered {leftover.group(0)} left in {TEMPLATE_PATH}")
     return text
+
+
+@dataclass(frozen=True)
+class ScheduledJob:
+    """One rendered launchd job: its label, mode, group slug and plist text."""
+
+    label: str
+    mode: str
+    group: str
+    plist: str
+
+
+def _groups_for(config: Config) -> list[tuple[str | None, GroupConfig]]:
+    """Return ``(label_group, group)`` pairs: explicit groups, or the legacy one."""
+    if config.groups:
+        return [(slug, config.groups[slug]) for slug in sorted(config.groups)]
+    return [(None, config.resolve_group(None))]
+
+
+def render_jobs(
+    config: Config,
+    *,
+    repo_root: Path = REPO_ROOT,
+    log_dir: Path | None = None,
+) -> list[ScheduledJob]:
+    """Render one job per enabled, scheduled mode in every group, in stable order."""
+    jobs: list[ScheduledJob] = []
+    for label_group, group in _groups_for(config):
+        effective = config.for_group(group)
+        for mode_name in sorted(effective.modes):
+            mode_cfg = effective.modes[mode_name]
+            if not mode_cfg.enabled or mode_cfg.schedule is None:
+                continue
+            label = label_for(mode_name, label_group)
+            plist = render_plist(
+                label=label,
+                mode=mode_name,
+                group=group.slug,
+                schedule=mode_cfg.schedule,
+                repo_root=repo_root,
+                log_dir=log_dir,
+            )
+            jobs.append(
+                ScheduledJob(label=label, mode=mode_name, group=group.slug, plist=plist)
+            )
+    return jobs
