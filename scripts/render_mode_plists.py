@@ -22,15 +22,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from babciobot.config import (
-    WEEKDAYS,
-    Config,
-    ConfigError,
-    GroupConfig,
-    ModeSchedule,
-    ScheduleKind,
-    load_config,
-)
+from babciobot.config import WEEKDAYS, Config, ConfigError, GroupConfig, ModeSchedule, ScheduleKind, load_config
 
 TEMPLATE_PATH = REPO_ROOT / "packaging" / "launchd" / "com.babciobot.mode.plist.template"
 LABEL_PREFIX = "com.babciobot"
@@ -83,9 +75,7 @@ def render_plist(
     interval = calendar_interval(schedule)
     weekday_line = ""
     if "Weekday" in interval:
-        weekday_line = (
-            f"\n        <key>Weekday</key>\n        <integer>{interval['Weekday']}</integer>"
-        )
+        weekday_line = f"\n        <key>Weekday</key>\n        <integer>{interval['Weekday']}</integer>"
     text = TEMPLATE_PATH.read_text(encoding="utf-8")
     replacements = {
         "__LABEL__": escape(label),
@@ -146,9 +136,7 @@ def render_jobs(
                 repo_root=repo_root,
                 log_dir=log_dir,
             )
-            jobs.append(
-                ScheduledJob(label=label, mode=mode_name, group=group.slug, plist=plist)
-            )
+            jobs.append(ScheduledJob(label=label, mode=mode_name, group=group.slug, plist=plist))
     return jobs
 
 
@@ -209,9 +197,7 @@ def install_help(jobs: list[ScheduledJob], config_path: Path) -> str:
     lines.append("Reload after changing config.toml (repeat per label):")
     for job in jobs:
         lines.append(f"  launchctl bootout gui/$(id -u)/{job.label} 2>/dev/null || true")
-        lines.append(
-            f"  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/{job.label}.plist"
-        )
+        lines.append(f"  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/{job.label}.plist")
     return "\n".join(lines) + "\n"
 
 
@@ -229,10 +215,7 @@ def _emit(jobs: list[ScheduledJob], *, output_dir: Path | None, dry_run: bool) -
     if output_dir is not None:
         target_dir = output_dir.expanduser().resolve()
         for job in jobs:
-            print(
-                f"[dry-run] would write {target_dir / f'{job.label}.plist'}",
-                file=sys.stderr,
-            )
+            print(f"[dry-run] would write {target_dir / f'{job.label}.plist'}", file=sys.stderr)
     for index, job in enumerate(jobs):
         if index:
             print()
