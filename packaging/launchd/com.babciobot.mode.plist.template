@@ -1,15 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!--
-  launchd calendar job for one scheduled mode run (LAG-1431, LAG-1220).
-  Rendered from config.toml by scripts/render_mode_plists.py and `make schedule-plists`;
-  one job runs `bin/run-mode <mode>` with the group slug for one group. No secrets here.
--->
+<!-- launchd calendar job for one scheduled mode run (LAG-1431); rendered by scripts/render_mode_plists.py. -->
 <plist version="1.0">
 <dict>
     <key>Label</key>
     <string>__LABEL__</string>
-
     <key>ProgramArguments</key>
     <array>
         <string>__REPO_ROOT__/bin/run-mode</string>
@@ -17,10 +12,8 @@
         <string>--group</string>
         <string>__GROUP__</string>
     </array>
-
     <key>WorkingDirectory</key>
     <string>__REPO_ROOT__</string>
-
     <!-- __SCHEDULE_COMMENT__ A Mac asleep at the start time runs the job on wake. -->
     <key>StartCalendarInterval</key>
     <dict>
@@ -29,12 +22,10 @@
         <key>Minute</key>
         <integer>__MINUTE__</integer>__WEEKDAY_LINE__
     </dict>
-
     <key>StandardOutPath</key>
     <string>__LOG_DIR__/__LABEL__.out.log</string>
     <key>StandardErrorPath</key>
     <string>__LOG_DIR__/__LABEL__.err.log</string>
-
     <key>EnvironmentVariables</key>
     <dict>
         <key>PATH</key>

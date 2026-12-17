@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """Render one launchd calendar plist per scheduled, enabled mode (LAG-1431).
 
-Reads config.toml, walks every group, and turns each enabled mode's ``schedule`` into a
-``StartCalendarInterval`` job (Hour/Minute, plus launchd Weekday for weekly schedules).
-Labels are ``com.babciobot.<mode>.<group>`` for explicit ``[groups.<slug>]`` groups and
-``com.babciobot.<mode>`` for the legacy implicit ``main`` group. Disabled modes and modes
-without a schedule are skipped. Print-only by default; ``--output-dir`` writes one
-``<label>.plist`` per job and ``--dry-run`` prints what it would write.
+Turns each enabled mode's parsed ``schedule`` in every group into a
+``StartCalendarInterval`` job (Hour/Minute, plus launchd Weekday for weekly). Labels are
+``com.babciobot.<mode>.<group>`` for explicit groups and ``com.babciobot.<mode>`` for the
+legacy ``main`` group; disabled or unscheduled modes are skipped. Print-only by default;
+``--output-dir`` writes ``<label>.plist`` per job and ``--dry-run`` writes nothing.
 """
 
 from __future__ import annotations
@@ -143,40 +142,12 @@ def render_jobs(
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     """Parse the command-line flags."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument(
-        "--config",
-        type=Path,
-        default=REPO_ROOT / "config.toml",
-        help="Path to config.toml (default: <repo>/config.toml).",
-    )
-    parser.add_argument(
-        "--repo-root",
-        type=Path,
-        default=REPO_ROOT,
-        help="Checkout path to bake into the plists (default: this repo).",
-    )
-    parser.add_argument(
-        "--log-dir",
-        type=Path,
-        default=None,
-        help="Directory for launchd stdout/stderr logs (default: <repo-root>/logs).",
-    )
-    parser.add_argument(
-        "--output-dir",
-        type=Path,
-        default=None,
-        help="Write <label>.plist per job here instead of printing them.",
-    )
-    parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="With --output-dir, print the targets and plists instead of writing.",
-    )
-    parser.add_argument(
-        "--install-help",
-        action="store_true",
-        help="Print the human install commands for the rendered jobs; runs none.",
-    )
+    parser.add_argument("--config", type=Path, default=REPO_ROOT / "config.toml")
+    parser.add_argument("--repo-root", type=Path, default=REPO_ROOT)
+    parser.add_argument("--log-dir", type=Path, default=None)
+    parser.add_argument("--output-dir", type=Path, default=None)
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--install-help", action="store_true")
     return parser.parse_args(argv)
 
 
