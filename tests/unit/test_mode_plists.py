@@ -136,40 +136,25 @@ def test_group_can_enable_a_globally_disabled_mode(tmp_path):
         ),
         load_secrets=False,
     )
-
     jobs = render_jobs(config, repo_root=REPO_ROOT)
-
     assert [job.label for job in jobs] == ["com.babciobot.picture.g"]
-    plist = plistlib.loads(jobs[0].plist.encode("utf-8"))
-    assert plist["ProgramArguments"][-2:] == ["--group", "g"]
+    assert plistlib.loads(jobs[0].plist.encode("utf-8"))["ProgramArguments"][-2:] == ["--group", "g"]
 
 
-def test_legacy_config_uses_bare_label_and_main_group(tmp_path):
-    config = load_config(
+def test_legacy_config_uses_main_group_and_example_renders(tmp_path):
+    legacy = load_config(
         _write_config(tmp_path, "[modes.flashcards]\nschedule = 'daily 07:30'\n"),
         load_secrets=False,
     )
-
-    jobs = render_jobs(config, repo_root=REPO_ROOT)
-
+    jobs = render_jobs(legacy, repo_root=REPO_ROOT)
     assert [job.label for job in jobs] == ["com.babciobot.flashcards"]
-    plist = plistlib.loads(jobs[0].plist.encode("utf-8"))
-    assert plist["ProgramArguments"] == [
-        f"{REPO_ROOT}/bin/run-mode",
-        "flashcards",
-        "--group",
-        "main",
+    assert plistlib.loads(jobs[0].plist.encode("utf-8"))["ProgramArguments"] == [
+        f"{REPO_ROOT}/bin/run-mode", "flashcards", "--group", "main",
     ]
-
-
-def test_shipped_example_config_renders_its_scheduled_modes():
-    config = load_config(REPO_ROOT / "config.example.toml", load_secrets=False)
-
-    jobs = render_jobs(config, repo_root=REPO_ROOT)
-
-    assert [job.label for job in jobs] == [
-        "com.babciobot.flashcards.ania-piotr",
-        "com.babciobot.heartbeat.ania-piotr",
+    example = load_config(REPO_ROOT / "config.example.toml", load_secrets=False)
+    example_jobs = render_jobs(example, repo_root=REPO_ROOT)
+    assert [job.label for job in example_jobs] == [
+        "com.babciobot.flashcards.ania-piotr", "com.babciobot.heartbeat.ania-piotr",
     ]
 
 
