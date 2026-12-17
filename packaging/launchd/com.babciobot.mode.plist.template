@@ -3,7 +3,7 @@
 <!--
   launchd calendar job for one scheduled mode run (LAG-1431, LAG-1220).
   Rendered from config.toml by scripts/render_mode_plists.py and `make schedule-plists`;
-  one job runs `bin/run-mode <mode> --group <slug>` for one group. No secrets here.
+  one job runs `bin/run-mode <mode>` with the group slug for one group. No secrets here.
 -->
 <plist version="1.0">
 <dict>
