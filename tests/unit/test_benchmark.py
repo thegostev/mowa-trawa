@@ -54,6 +54,7 @@ from scripts.benchmark.scoring import (
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 GOLDEN_FIXTURE = FIXTURES / "golden_corrections_fixture.jsonl"
 SAMPLES_FIXTURE = FIXTURES / "telc_writing_samples_fixture.jsonl"
+REPO_GOLDEN = Path(__file__).resolve().parents[2] / "data" / "golden" / "corrections.jsonl"
 
 
 # --------------------------------------------------------------------------------------
@@ -1072,6 +1073,70 @@ def test_cli_dry_run_costs_nothing(tmp_path, monkeypatch, capsys):
     assert "no API calls made" in out
     # 5 default shortlist models x 2 records (LAG-319 sweep; mistral-large-4 is off).
     assert "10 call(s) across 5 model(s)" in out
+
+
+def test_committed_golden_set_plans_and_dry_runs_end_to_end(tmp_path, monkeypatch, capsys):
+    """The committed set must plan and dry-run through the real CLI, not just the fixture.
+
+    This is the offline proof that the enlarged FYR-193 file is a usable benchmark input:
+    every record parses, every model is planned, and a dry run writes one row per call
+    without constructing an LLM client or touching the network. The live run stays
+    human-gated on ``OLLAMA_API_KEY`` (see ``scripts/benchmark/README.md``).
+    """
+    from scripts.benchmark import cli
+
+    config_path = tmp_path / "config.toml"
+    config_path.write_text(
+        "\n".join(
+            [
+                "[llm]",
+                'base_url = "https://example.invalid/v1"',
+                "timeout_seconds = 30",
+                "max_retries = 1",
+                "retry_backoff_seconds = 0.0",
+                "[secrets]",
+                f'env_path = "{tmp_path / ".env"}"',
+                "[storage]",
+                f'db_path = "{tmp_path / "db.sqlite"}"',
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    def _boom(*args, **kwargs):
+        raise AssertionError("--dry-run must not construct an LLM client")
+
+    monkeypatch.setattr(cli, "LLMClient", _boom)
+    out_path = tmp_path / "out.jsonl"
+    code = cli.main(
+        [
+            "--config",
+            str(config_path),
+            "--task",
+            "correction",
+            "--golden",
+            str(REPO_GOLDEN),
+            "--output",
+            str(out_path),
+            "--dry-run",
+        ]
+    )
+    assert code == 0
+
+    records = load_golden_set(REPO_GOLDEN)
+    models = [spec for spec in runner.load_models() if spec.default]
+    assert len(records) >= 60, "the ticket targets 60+ verified records"
+    assert {row["item_id"] for row in _read_rows(out_path)} == {r.id for r in records}
+    assert len(_read_rows(out_path)) == len(records) * len(models)
+    assert {row["status"] for row in _read_rows(out_path)} == {"dry-run"}
+    assert f"{len(records) * len(models)} call(s) across {len(models)} model(s)" in (
+        capsys.readouterr().out
+    )
+
+
+def _read_rows(path: Path) -> list[dict[str, Any]]:
+    """Read a results JSONL written by a dry run."""
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
 
 def test_cli_reports_a_missing_golden_set_as_an_error(tmp_path, capsys):

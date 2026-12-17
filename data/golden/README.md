@@ -10,7 +10,7 @@ up as a fossilised error in front of an examiner. Treat every line as load-beari
 
 ## What is in it
 
-26 records: **21 error sentences** (exactly one target error each) and **5 clean controls**
+62 records: **54 error sentences** (exactly one target error each) and **8 clean controls**
 that are already correct Polish and must **not** be changed. The controls are the whole point
 of the false-correction score in FYR-194 — without them a grader that "fixes" `słucham
 muzyki` into `słucham muzykę` scores the same as one that leaves it alone.
@@ -18,19 +18,21 @@ muzyki` into `słucham muzykę` scores the same as one that leaves it alone.
 Difficulty is held at B1 (research doc 03): short everyday sentences, no B2+ vocabulary.
 The interference target is Ukrainian → Polish (research doc 04: 67.8% of errors in the
 862-essay corpus are inflectional), with the one Russian-shaped `dywan`/`диван` false friend
-kept because the setup doc names it.
+kept because the setup doc names it. LAG-1208 grew the set from 26 to 62 with short,
+spoken-style sentences and three more controls, so the benchmark can tell the top models
+apart on the material the plugins actually produce.
 
 ### Coverage
 
 | `error_type`   | n  | what it is |
 |----------------|----|------------|
-| `rekcja`       | 7  | verb/preposition governs a different case than the Ukrainian cognate |
-| `case`         | 4  | wrong case for a non-government reason (preposition, negation, predicate) |
-| `false_friend` | 5  | wrong lexeme borrowed from Ukrainian/Russian |
-| `orthography`  | 3  | rz/ż, ó/u, ch/h |
-| `gender`       | 1  | Polish gender differs from the Ukrainian cognate |
-| `aspect`       | 1  | perfective/imperfective misuse |
-| `none`         | 5  | clean controls |
+| `rekcja`       | 15 | verb/preposition governs a different case than the Ukrainian cognate |
+| `case`         | 12 | wrong case for a non-government reason (preposition, negation, predicate) |
+| `false_friend` | 11 | wrong lexeme borrowed from Ukrainian/Russian |
+| `orthography`  | 8  | rz/ż, ó/u, ch/h |
+| `gender`       | 5  | Polish gender differs from the Ukrainian cognate |
+| `aspect`       | 3  | perfective/imperfective misuse |
+| `none`         | 8  | clean controls |
 
 The setup doc's five named traps: `rekcja-sluchac-gen` (słucham muzyki), `ff-dywan-kanapa`
 (dywan ≠ диван), `ff-meta-cel` (meta vs cel), plus two more rekcja traps —
@@ -120,7 +122,7 @@ escalation list (guardrail 7) and only a native-speaker ruling changes the file.
 
 ## Adding a sentence
 
-The bar is the same as the original 26. Do not lower it to make a category look fuller.
+The bar is the same as for the original set. Do not lower it to make a category look fuller.
 
 1. **One error per sentence.** If the fix touches two independent things, split it — the
    exception is agreement that the fix *forces* (correcting `metą` → `celem` also flips

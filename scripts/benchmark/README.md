@@ -29,7 +29,7 @@ All commands from the repo root, with `OLLAMA_API_KEY` set (or in the `.env` tha
 .venv/bin/python -m scripts.benchmark --dry-run \
     --samples data/telc/writing_samples.jsonl
 
-# 2. Smoke run — 3 golden records x 4 models = 12 calls, a couple of minutes.
+# 2. Smoke run — 3 golden records x 5 models = 15 calls, a couple of minutes.
 #    Confirms the ids resolve, the key works and the models can emit the JSON.
 .venv/bin/python -m scripts.benchmark --task correction --limit 3
 
@@ -67,8 +67,8 @@ Ollama Cloud is a subscription with soft caps, not metered per-token billing (T-
 
 | Run | Calls | Wall clock at `--delay 2` | Notes |
 | --- | --- | --- | --- |
-| Smoke (`--limit 3`, correction) | 12 | ~2 min | Do this before anything big. |
-| Full correction (20 golden records x 4 models) | 80 | ~10–15 min | Short prompts, short outputs. |
+| Smoke (`--limit 3`, correction) | 15 | ~2 min | Do this before anything big. |
+| Full correction (62 golden records x 5 models) | 310 | ~40 min | Short prompts, short outputs. |
 | Full grading (6 scripts x 4 models) | 24 | ~5–10 min | Long prompts: the whole criteria text (~6k chars) is pasted into every one. |
 
 Caveats worth knowing before you start:
@@ -164,9 +164,10 @@ score   = quality - latency_deduction
 | Miss — left a broken sentence unchanged | 1.0 |
 | Hit / accepted alternative / control left alone | 0.0 |
 
-Latency is a *bounded deduction*, capped at 5.0 points — exactly the cost of one false
-correction on a 20-record set. That is what "latency third" means here: it breaks ties and
-can never outrank correctness.
+Latency is a *bounded deduction*, capped at 5.0 points — the budget chosen when the golden
+set held 20 records, where one false correction cost exactly that. That is what "latency
+third" means here: it is not part of the quality sum, so it breaks ties rather than deciding
+correctness.
 
 **False alarm vs wrong fix.** They are counted and weighted separately on purpose. A false
 alarm is mechanical and undeniable — the golden set verifies the sentence was already

@@ -7,6 +7,7 @@ checked on every test run.
 
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -36,13 +37,31 @@ def test_default_path_points_at_the_committed_file():
 def test_every_record_validates(golden: list[GoldenRecord]):
     """Loading is itself the validation — this pins the exact committed size.
 
-    ``>= 20`` would let a record be dropped silently; the set is a fixed 21 error sentences
-    plus 5 controls, and a change to that split is a decision, not an accident.
+    ``>= 20`` would let a record be dropped silently; the set is a fixed 54 error sentences
+    plus 8 controls, and a change to that split is a decision, not an accident.
     """
     assert all(isinstance(r, GoldenRecord) for r in golden)
-    assert len(golden) == 26
-    assert len([r for r in golden if not r.is_control]) == 21
-    assert len([r for r in golden if r.is_control]) == 5
+    assert len(golden) == 62
+    assert len([r for r in golden if not r.is_control]) == 54
+    assert len([r for r in golden if r.is_control]) == 8
+
+
+def test_error_type_counts_match_the_readme(golden: list[GoldenRecord]):
+    """The coverage table in ``data/golden/README.md`` must match the file.
+
+    Without this, growing the set can quietly unbalance a category (or leave the README
+    claiming a count the file no longer has), which is exactly what the enlarged set is
+    meant to prevent.
+    """
+    assert Counter(r.error_type.value for r in golden) == {
+        "rekcja": 15,
+        "case": 12,
+        "false_friend": 11,
+        "orthography": 8,
+        "gender": 5,
+        "aspect": 3,
+        "none": 8,
+    }
 
 
 def test_ids_are_unique(golden: list[GoldenRecord]):
@@ -65,7 +84,7 @@ def test_non_controls_actually_change_the_sentence(golden: list[GoldenRecord]):
 
 def test_controls_are_unchanged_and_present(golden: list[GoldenRecord]):
     controls = [r for r in golden if r.is_control]
-    assert 3 <= len(controls) <= 8, "need 3-5ish clean controls to catch false corrections"
+    assert len(controls) == 8, "the pinned control count; see test_every_record_validates"
     for record in controls:
         assert record.corrected == record.input, record.id
         assert record.error_type is ErrorType.NONE
