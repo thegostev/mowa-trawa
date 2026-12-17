@@ -77,60 +77,36 @@ def test_render_plists_for_daily_and_weekly_schedules(tmp_path):
 
 
 def test_jobs_skip_disabled_and_apply_group_overrides(tmp_path):
-    config = load_config(
-        _write_config(
-            tmp_path,
-            "[groups.ania-piotr]\n"
-            "[groups.ania-piotr.modes.flashcards]\nschedule = 'weekly fri 19:45'\n"
-            "[groups.piotr]\n[groups.piotr.modes.flashcards]\nenabled = false\n"
-            "[modes.flashcards]\nschedule = 'daily 07:30'\n"
-            "[modes.heartbeat]\nschedule = 'weekly sun 19:00'\n"
-            "[modes.picture]\nenabled = false\nschedule = 'daily 12:00'\n"
-            "[modes.template]\nenabled = true\n",
-        ),
-        load_secrets=False,
+    config = _load(
+        tmp_path,
+        "[groups.ania-piotr]\n[groups.ania-piotr.modes.flashcards]\nschedule = 'weekly fri 19:45'\n"
+        "[groups.piotr]\n[groups.piotr.modes.flashcards]\nenabled = false\n"
+        "[modes.flashcards]\nschedule = 'daily 07:30'\n"
+        "[modes.heartbeat]\nschedule = 'weekly sun 19:00'\n"
+        "[modes.picture]\nenabled = false\nschedule = 'daily 12:00'\n"
+        "[modes.template]\nenabled = true\n"
+        "[groups.piotr.modes.picture]\nenabled = true\nschedule = 'daily 18:00'\n",
     )
     jobs = render_jobs(config, repo_root=REPO_ROOT)
     assert [(j.label, j.group) for j in jobs] == [
         ("com.babciobot.flashcards.ania-piotr", "ania-piotr"),
         ("com.babciobot.heartbeat.ania-piotr", "ania-piotr"),
         ("com.babciobot.heartbeat.piotr", "piotr"),
+        ("com.babciobot.picture.piotr", "piotr"),
     ]
-    first = plistlib.loads(jobs[0].plist.encode("utf-8"))
+    first = _parse(jobs[0].plist)
     assert first["ProgramArguments"] == [f"{REPO_ROOT}/bin/run-mode", "flashcards", "--group", "ania-piotr"]
-    assert first["StartCalendarInterval"] == {"Hour": 19, "Minute": 45, "Weekday": 5}
-    second = plistlib.loads(jobs[1].plist.encode("utf-8"))
-    assert second["StartCalendarInterval"] == {"Hour": 19, "Minute": 0, "Weekday": 0}
+    assert _parse(jobs[0].plist)["StartCalendarInterval"] == {"Hour": 19, "Minute": 45, "Weekday": 5}
+    assert _parse(jobs[1].plist)["StartCalendarInterval"] == {"Hour": 19, "Minute": 0, "Weekday": 0}
+    assert _parse(jobs[3].plist)["ProgramArguments"][-2:] == ["--group", "piotr"]
 
 
-
-def test_group_can_enable_a_globally_disabled_mode(tmp_path):
-    config = load_config(
-        _write_config(
-            tmp_path,
-            "[modes.picture]\nenabled = false\nschedule = 'daily 18:00'\n"
-            "[groups.g]\n[groups.g.modes.picture]\nenabled = true\n",
-        ),
-        load_secrets=False,
-    )
-    jobs = render_jobs(config, repo_root=REPO_ROOT)
-    assert [job.label for job in jobs] == ["com.babciobot.picture.g"]
-    assert plistlib.loads(jobs[0].plist.encode("utf-8"))["ProgramArguments"][-2:] == ["--group", "g"]
-
-
-def test_legacy_config_uses_main_group_and_example_renders(tmp_path):
-    legacy = load_config(
-        _write_config(tmp_path, "[modes.flashcards]\nschedule = 'daily 07:30'\n"),
-        load_secrets=False,
-    )
-    jobs = render_jobs(legacy, repo_root=REPO_ROOT)
-    assert [job.label for job in jobs] == ["com.babciobot.flashcards"]
-    assert plistlib.loads(jobs[0].plist.encode("utf-8"))["ProgramArguments"] == [
-        f"{REPO_ROOT}/bin/run-mode", "flashcards", "--group", "main",
-    ]
+def test_legacy_main_group_and_shipped_example(tmp_path):
+    legacy = render_jobs(_load(tmp_path, "[modes.flashcards]\nschedule = 'daily 07:30'\n"), repo_root=REPO_ROOT)
+    assert [j.label for j in legacy] == ["com.babciobot.flashcards"]
+    assert _parse(legacy[0].plist)["ProgramArguments"] == [f"{REPO_ROOT}/bin/run-mode", "flashcards", "--group", "main"]
     example = load_config(REPO_ROOT / "config.example.toml", load_secrets=False)
-    example_jobs = render_jobs(example, repo_root=REPO_ROOT)
-    assert [job.label for job in example_jobs] == [
+    assert [j.label for j in render_jobs(example, repo_root=REPO_ROOT)] == [
         "com.babciobot.flashcards.ania-piotr", "com.babciobot.heartbeat.ania-piotr",
     ]
 
