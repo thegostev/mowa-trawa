@@ -173,11 +173,46 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         default=None,
         help="Directory for launchd stdout/stderr logs (default: <repo-root>/logs).",
     )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=None,
+        help="Write <label>.plist per job here instead of printing them.",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="With --output-dir, print the targets and plists instead of writing.",
+    )
     return parser.parse_args(argv)
 
 
+def _emit(jobs: list[ScheduledJob], *, output_dir: Path | None, dry_run: bool) -> None:
+    """Print every plist, or write ``<output_dir>/<label>.plist`` (dry-run prints)."""
+    if output_dir is not None and not dry_run:
+        target_dir = output_dir.expanduser().resolve()
+        if jobs:
+            target_dir.mkdir(parents=True, exist_ok=True)
+        for job in jobs:
+            target = target_dir / f"{job.label}.plist"
+            target.write_text(job.plist, encoding="utf-8")
+            print(f"wrote {target}", file=sys.stderr)
+        return
+    if output_dir is not None:
+        target_dir = output_dir.expanduser().resolve()
+        for job in jobs:
+            print(
+                f"[dry-run] would write {target_dir / f'{job.label}.plist'}",
+                file=sys.stderr,
+            )
+    for index, job in enumerate(jobs):
+        if index:
+            print()
+        sys.stdout.write(job.plist)
+
+
 def main(argv: list[str] | None = None) -> int:
-    """Print the rendered plists, or explain why config could not be read."""
+    """Print or write the rendered plists, or explain why config could not be read."""
     args = _parse_args(argv)
     try:
         config = load_config(args.config, load_secrets=False)
@@ -188,10 +223,7 @@ def main(argv: list[str] | None = None) -> int:
     except (FileNotFoundError, ValueError) as exc:
         print(f"render error: {exc}", file=sys.stderr)
         return 2
-    for index, job in enumerate(jobs):
-        if index:
-            print()
-        sys.stdout.write(job.plist)
+    _emit(jobs, output_dir=args.output_dir, dry_run=args.dry_run)
     return 0
 
 

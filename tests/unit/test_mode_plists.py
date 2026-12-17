@@ -275,3 +275,60 @@ def test_main_prints_every_enabled_scheduled_plist(tmp_path, capsys):
 def test_main_missing_config_exits_2_with_message(tmp_path, capsys):
     assert main(["--config", str(tmp_path / "nope.toml")]) == 2
     assert "config error" in capsys.readouterr().err
+
+
+def _two_mode_config(tmp_path: Path) -> Path:
+    return _write_config(
+        tmp_path,
+        "[groups.g]\n"
+        "[modes.flashcards]\nschedule = 'daily 07:30'\n"
+        "[modes.heartbeat]\nschedule = 'weekly sun 19:00'\n",
+    )
+
+
+def test_main_output_dir_writes_one_plist_per_job(tmp_path, capsys):
+    config_path = _two_mode_config(tmp_path)
+    out_dir = tmp_path / "agents"
+
+    code = main(
+        [
+            "--config",
+            str(config_path),
+            "--repo-root",
+            str(REPO_ROOT),
+            "--output-dir",
+            str(out_dir),
+        ]
+    )
+
+    assert code == 0
+    assert sorted(path.name for path in out_dir.iterdir()) == [
+        "com.babciobot.flashcards.g.plist",
+        "com.babciobot.heartbeat.g.plist",
+    ]
+    plist = plistlib.loads((out_dir / "com.babciobot.flashcards.g.plist").read_bytes())
+    assert plist["Label"] == "com.babciobot.flashcards.g"
+    assert "com.babciobot.flashcards.g.plist" in capsys.readouterr().err
+
+
+def test_main_dry_run_with_output_dir_writes_nothing(tmp_path, capsys):
+    config_path = _two_mode_config(tmp_path)
+    out_dir = tmp_path / "agents"
+
+    code = main(
+        [
+            "--config",
+            str(config_path),
+            "--repo-root",
+            str(REPO_ROOT),
+            "--output-dir",
+            str(out_dir),
+            "--dry-run",
+        ]
+    )
+
+    assert code == 0
+    assert not out_dir.exists()
+    captured = capsys.readouterr()
+    assert "[dry-run] would write" in captured.err
+    assert "com.babciobot.flashcards.g" in captured.out
