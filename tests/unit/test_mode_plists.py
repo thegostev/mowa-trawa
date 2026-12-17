@@ -364,3 +364,20 @@ def test_install_help_says_nothing_to_install_without_jobs(tmp_path, capsys):
 
     assert main(["--config", str(config_path), "--install-help"]) == 0
     assert "nothing to install" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("target", "expected_flag"),
+    [("schedule-plists", "--config config.toml"), ("schedule-install-help", "--install-help")],
+)
+def test_makefile_exposes_the_print_only_schedule_targets(target, expected_flag):
+    make = shutil.which("make")
+    assert make is not None
+
+    result = subprocess.run(
+        [make, "-n", target], cwd=REPO_ROOT, capture_output=True, text=True, check=False
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "scripts/render_mode_plists.py" in result.stdout
+    assert expected_flag in result.stdout

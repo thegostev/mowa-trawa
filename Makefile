@@ -62,3 +62,14 @@ service-restart-help:  # Print the update/restart commands; runs none of them.
 	@echo "  launchctl kickstart -k gui/$$(id -u)/$(SERVICE_LABEL)"
 	@echo "  tail -f logs/babciobot.log"
 	@echo "  then send /status in the Telegram group"
+
+# --- scheduled mode jobs (LAG-1431, LAG-1220) -----------------------------------
+# Print-only, like the service targets: a human writes the plists and runs launchctl.
+# Nothing here installs or starts a job.
+.PHONY: schedule-plists schedule-install-help
+
+schedule-plists:  # Print one launchd calendar plist per enabled, scheduled mode.
+	@$(PY) scripts/render_mode_plists.py --config config.toml
+
+schedule-install-help:  # Print the commands that install those plists; runs none of them.
+	@$(PY) scripts/render_mode_plists.py --config config.toml --install-help
