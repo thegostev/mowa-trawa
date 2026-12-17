@@ -15,10 +15,25 @@ from pathlib import Path
 
 import pytest
 
-from babciobot.config import ModeSchedule, ScheduleKind
-from scripts.render_mode_plists import calendar_interval, label_for, render_plist
+from babciobot.config import ModeSchedule, ScheduleKind, load_config
+from scripts.render_mode_plists import (
+    calendar_interval,
+    label_for,
+    render_jobs,
+    render_plist,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+MINIMAL_LLM = (
+    "[llm]\nbase_url='x'\ntimeout_seconds=1\nmax_retries=0\nretry_backoff_seconds=0.0\n"
+)
+
+
+def _write_config(tmp_path: Path, body: str) -> Path:
+    """Write a valid config with the given tables into tmp_path and return its path."""
+    path = tmp_path / "config.toml"
+    path.write_text(MINIMAL_LLM + body, encoding="utf-8")
+    return path
 TEMPLATE_PATH = (
     REPO_ROOT / "packaging" / "launchd" / "com.babciobot.mode.plist.template"
 )
@@ -133,3 +148,40 @@ def test_plutil_lint_accepts_the_rendered_plist(tmp_path):
         encoding="utf-8",
     )
     subprocess.run(["plutil", "-lint", str(target)], check=True, capture_output=True)
+
+
+def test_jobs_skip_disabled_and_unscheduled_modes(tmp_path):
+    config = load_config(
+        _write_config(
+            tmp_path,
+            "[groups.ania-piotr]\n"
+            "[modes.flashcards]\nenabled = true\nschedule = 'daily 07:30'\n"
+            "[modes.heartbeat]\nenabled = true\nschedule = 'weekly sun 19:00'\n"
+            "[modes.picture]\nenabled = false\nschedule = 'daily 12:00'\n"
+            "[modes.template]\nenabled = true\n",
+        ),
+        load_secrets=False,
+    )
+
+    jobs = render_jobs(config, repo_root=REPO_ROOT)
+
+    assert [job.label for job in jobs] == [
+        "com.babciobot.flashcards.ania-piotr",
+        "com.babciobot.heartbeat.ania-piotr",
+    ]
+    assert [job.mode for job in jobs] == ["flashcards", "heartbeat"]
+    assert all(job.group == "ania-piotr" for job in jobs)
+    flashcard_plist = plistlib.loads(jobs[0].plist.encode("utf-8"))
+    heartbeat_plist = plistlib.loads(jobs[1].plist.encode("utf-8"))
+    assert flashcard_plist["ProgramArguments"] == [
+        f"{REPO_ROOT}/bin/run-mode",
+        "flashcards",
+        "--group",
+        "ania-piotr",
+    ]
+    assert flashcard_plist["StartCalendarInterval"] == {"Hour": 7, "Minute": 30}
+    assert heartbeat_plist["StartCalendarInterval"] == {
+        "Hour": 19,
+        "Minute": 0,
+        "Weekday": 0,
+    }
