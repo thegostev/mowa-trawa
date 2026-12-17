@@ -6,12 +6,14 @@ parsed with ``plistlib`` and, on macOS, checked read-only with ``plutil -lint``.
 
 from __future__ import annotations
 
+import plistlib
+import re
 from pathlib import Path
 
 import pytest
 
 from babciobot.config import ModeSchedule, ScheduleKind
-from scripts.render_mode_plists import calendar_interval, label_for
+from scripts.render_mode_plists import calendar_interval, label_for, render_plist
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TEMPLATE_PATH = (
@@ -62,3 +64,34 @@ def test_weekly_calendar_interval_adds_the_launchd_weekday(weekday, launchd_week
         "Minute": 0,
         "Weekday": launchd_weekday,
     }
+
+
+def _daily(hour: int = 7, minute: int = 30) -> ModeSchedule:
+    return ModeSchedule(kind=ScheduleKind.DAILY, weekday=None, hour=hour, minute=minute)
+
+
+def test_render_daily_plist_runs_run_mode_for_the_group():
+    label = "com.babciobot.flashcards.ania-piotr"
+    text = render_plist(
+        label=label,
+        mode="flashcards",
+        group="ania-piotr",
+        schedule=_daily(),
+        repo_root=REPO_ROOT,
+    )
+    plist = plistlib.loads(text.encode("utf-8"))
+
+    assert plist["Label"] == label
+    assert plist["ProgramArguments"] == [
+        f"{REPO_ROOT}/bin/run-mode",
+        "flashcards",
+        "--group",
+        "ania-piotr",
+    ]
+    assert plist["WorkingDirectory"] == str(REPO_ROOT)
+    assert plist["StartCalendarInterval"] == {"Hour": 7, "Minute": 30}
+    assert plist["StandardOutPath"] == f"{REPO_ROOT}/logs/{label}.out.log"
+    assert plist["StandardErrorPath"] == f"{REPO_ROOT}/logs/{label}.err.log"
+    assert "KeepAlive" not in plist
+    assert "RunAtLoad" not in plist
+    assert not re.search(r"__[A-Z_]+__", text)
