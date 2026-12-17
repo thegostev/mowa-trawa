@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import plistlib
 import re
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -70,6 +73,10 @@ def _daily(hour: int = 7, minute: int = 30) -> ModeSchedule:
     return ModeSchedule(kind=ScheduleKind.DAILY, weekday=None, hour=hour, minute=minute)
 
 
+def _weekly(weekday: str = "sun", hour: int = 19, minute: int = 0) -> ModeSchedule:
+    return ModeSchedule(kind=ScheduleKind.WEEKLY, weekday=weekday, hour=hour, minute=minute)
+
+
 def test_render_daily_plist_runs_run_mode_for_the_group():
     label = "com.babciobot.flashcards.ania-piotr"
     text = render_plist(
@@ -95,3 +102,34 @@ def test_render_daily_plist_runs_run_mode_for_the_group():
     assert "KeepAlive" not in plist
     assert "RunAtLoad" not in plist
     assert not re.search(r"__[A-Z_]+__", text)
+
+
+def test_render_weekly_plist_adds_weekday(tmp_path):
+    text = render_plist(
+        label="com.babciobot.heartbeat.ania-piotr",
+        mode="heartbeat",
+        group="ania-piotr",
+        schedule=_weekly(),
+        repo_root=REPO_ROOT,
+        log_dir=tmp_path,
+    )
+    plist = plistlib.loads(text.encode("utf-8"))
+
+    assert plist["StartCalendarInterval"] == {"Hour": 19, "Minute": 0, "Weekday": 0}
+    assert plist["StandardOutPath"] == f"{tmp_path}/{plist['Label']}.out.log"
+
+
+@pytest.mark.skipif(sys.platform != "darwin" or not shutil.which("plutil"), reason="macOS only")
+def test_plutil_lint_accepts_the_rendered_plist(tmp_path):
+    target = tmp_path / "mode.plist"
+    target.write_text(
+        render_plist(
+            label="com.babciobot.flashcards.ania-piotr",
+            mode="flashcards",
+            group="ania-piotr",
+            schedule=_daily(),
+            repo_root=REPO_ROOT,
+        ),
+        encoding="utf-8",
+    )
+    subprocess.run(["plutil", "-lint", str(target)], check=True, capture_output=True)
