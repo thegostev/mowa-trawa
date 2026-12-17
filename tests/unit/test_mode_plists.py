@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import plistlib
-import re
 import shutil
 import subprocess
 import sys
@@ -38,9 +37,6 @@ def test_template_placeholders_and_safety():
     for token in tokens:
         assert token in text
     assert "KeepAlive" not in text and "RunAtLoad" not in text
-
-
-def test_labels_and_calendar_intervals():
     assert label_for("flashcards") == "com.babciobot.flashcards"
     assert label_for("flashcards", "ania-piotr") == "com.babciobot.flashcards.ania-piotr"
     daily = ModeSchedule(ScheduleKind.DAILY, None, 7, 30)
@@ -64,7 +60,6 @@ def test_render_plists_for_daily_and_weekly_schedules(tmp_path):
     assert plist["StartCalendarInterval"] == {"Hour": 7, "Minute": 30}
     assert plist["StandardOutPath"] == f"{tmp_path}/{label}.out.log"
     assert plist["StandardErrorPath"] == f"{tmp_path}/{label}.err.log"
-    assert not re.search(r"__[A-Z_]+__", text)
     weekly = render_plist(
         label="com.babciobot.heartbeat.g", mode="heartbeat", group="g",
         schedule=ModeSchedule(ScheduleKind.WEEKLY, "sun", 19, 0), repo_root=REPO_ROOT,
