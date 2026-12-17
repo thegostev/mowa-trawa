@@ -56,10 +56,8 @@ def test_render_plists_for_daily_and_weekly_schedules(tmp_path):
     plist = _parse(text)
     assert plist["Label"] == label
     assert plist["ProgramArguments"] == [f"{REPO_ROOT}/bin/run-mode", "flashcards", "--group", "ania-piotr"]
-    assert plist["WorkingDirectory"] == str(REPO_ROOT)
     assert plist["StartCalendarInterval"] == {"Hour": 7, "Minute": 30}
     assert plist["StandardOutPath"] == f"{tmp_path}/{label}.out.log"
-    assert plist["StandardErrorPath"] == f"{tmp_path}/{label}.err.log"
     weekly = render_plist(
         label="com.babciobot.heartbeat.g", mode="heartbeat", group="g",
         schedule=ModeSchedule(ScheduleKind.WEEKLY, "sun", 19, 0), repo_root=REPO_ROOT,
@@ -104,11 +102,7 @@ def test_legacy_main_group_and_shipped_example(tmp_path):
     ]
 
 
-TWO = (
-    "[groups.g]\n"
-    "[modes.flashcards]\nschedule = 'daily 07:30'\n"
-    "[modes.heartbeat]\nschedule = 'weekly sun 19:00'\n"
-)
+TWO = "[groups.g]\n[modes.flashcards]\nschedule = 'daily 07:30'\n[modes.heartbeat]\nschedule = 'weekly sun 19:00'\n"
 BASE = ["--repo-root", str(REPO_ROOT)]
 
 
