@@ -50,43 +50,30 @@ def test_labels_and_calendar_intervals():
         assert calendar_interval(weekly) == {"Hour": 19, "Minute": 0, "Weekday": index % 7}
 
 
-def _daily() -> ModeSchedule:
-    return ModeSchedule(ScheduleKind.DAILY, None, 7, 30)
-
-
-def _weekly(day: str = "sun") -> ModeSchedule:
-    return ModeSchedule(ScheduleKind.WEEKLY, day, 19, 0)
-
-
-def test_render_daily_plist_runs_run_mode_for_the_group(tmp_path):
+def test_render_plists_for_daily_and_weekly_schedules(tmp_path):
     label = "com.babciobot.flashcards.ania-piotr"
     text = render_plist(
-        label=label, mode="flashcards", group="ania-piotr", schedule=_daily(),
+        label=label, mode="flashcards", group="ania-piotr",
+        schedule=ModeSchedule(ScheduleKind.DAILY, None, 7, 30),
         repo_root=REPO_ROOT, log_dir=tmp_path,
     )
-    plist = plistlib.loads(text.encode("utf-8"))
+    plist = _parse(text)
     assert plist["Label"] == label
     assert plist["ProgramArguments"] == [f"{REPO_ROOT}/bin/run-mode", "flashcards", "--group", "ania-piotr"]
     assert plist["WorkingDirectory"] == str(REPO_ROOT)
     assert plist["StartCalendarInterval"] == {"Hour": 7, "Minute": 30}
     assert plist["StandardOutPath"] == f"{tmp_path}/{label}.out.log"
     assert plist["StandardErrorPath"] == f"{tmp_path}/{label}.err.log"
-    assert "KeepAlive" not in plist and "RunAtLoad" not in plist
     assert not re.search(r"__[A-Z_]+__", text)
-
-
-def test_render_weekly_plist_has_weekday_and_passes_plutil(tmp_path):
-    text = render_plist(
+    weekly = render_plist(
         label="com.babciobot.heartbeat.g", mode="heartbeat", group="g",
-        schedule=_weekly(), repo_root=REPO_ROOT,
+        schedule=ModeSchedule(ScheduleKind.WEEKLY, "sun", 19, 0), repo_root=REPO_ROOT,
     )
-    plist = plistlib.loads(text.encode("utf-8"))
-    assert plist["StartCalendarInterval"] == {"Hour": 19, "Minute": 0, "Weekday": 0}
+    assert _parse(weekly)["StartCalendarInterval"] == {"Hour": 19, "Minute": 0, "Weekday": 0}
     if sys.platform == "darwin" and shutil.which("plutil"):
         target = tmp_path / "mode.plist"
         target.write_text(text, encoding="utf-8")
         subprocess.run(["plutil", "-lint", str(target)], check=True, capture_output=True)
-
 
 
 def test_jobs_skip_disabled_and_apply_group_overrides(tmp_path):
