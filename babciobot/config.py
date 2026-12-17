@@ -19,11 +19,13 @@ Two things the rest of the codebase depends on and that are easy to get wrong:
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import tomllib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date as dt_date
+from enum import StrEnum
 from pathlib import Path
 from typing import cast
 
@@ -39,6 +41,9 @@ LEGACY_GROUP_SLUG = "main"
 # guards against drift (config must not import coach — dependency direction).
 COACH_LANGUAGES = frozenset({"uk", "pl", "en", "ru"})
 DEFAULT_COACH_LANGUAGE = "uk"
+
+# Weekday tokens a ``weekly`` schedule accepts, in calendar order (Monday first).
+WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 
 def _as_int(value: object) -> int:
@@ -131,15 +136,39 @@ class CoachConfig:
     talk_idle_minutes: int = 60
 
 
+class ScheduleKind(StrEnum):
+    """How a mode's ``schedule`` repeats: every day, or one day of the week."""
+
+    DAILY = "daily"
+    WEEKLY = "weekly"
+
+
+@dataclass(frozen=True)
+class ModeSchedule:
+    """A mode's ``schedule`` value: when the scheduler should run it (LAG-1430).
+
+    ``weekday`` is one of :data:`WEEKDAYS` for a weekly schedule and ``None`` for a daily
+    one. ``hour`` and ``minute`` are on the 24-hour clock.
+    """
+
+    kind: ScheduleKind
+    weekday: str | None
+    hour: int
+    minute: int
+
+
 @dataclass(frozen=True)
 class ModeConfig:
     """One mode's ``[modes.<name>]`` table: its on/off switch plus mode-specific knobs.
 
-    ``settings`` holds every key except ``enabled`` unchanged, so a mode can grow its own
-    knobs without changing this parser. An unlisted mode is enabled with no settings.
+    ``settings`` holds every key except ``enabled`` and ``schedule`` unchanged, so a mode
+    can grow its own knobs without changing this parser. ``schedule`` is typed so the
+    scheduler reads a parsed value, not a string. An unlisted mode is enabled with no
+    settings and no schedule.
     """
 
     enabled: bool = True
+    schedule: ModeSchedule | None = None
     settings: Mapping[str, object] = field(default_factory=dict)
 
 
@@ -147,11 +176,12 @@ class ModeConfig:
 class ModeOverride:
     """One mode's settings inside a group: an optional switch plus settings overrides.
 
-    ``enabled`` is ``None`` when the group sets no switch, so a group can tune a mode's
-    settings without turning the shared default on or off.
+    ``enabled`` and ``schedule`` are ``None`` when the group sets neither, so a group can
+    tune a mode's settings without turning the shared default on or off or moving its time.
     """
 
     enabled: bool | None = None
+    schedule: ModeSchedule | None = None
     settings: Mapping[str, object] = field(default_factory=dict)
 
 
@@ -363,6 +393,7 @@ class Config:
             base = modes.get(name, ModeConfig())
             modes[name] = ModeConfig(
                 enabled=base.enabled if override.enabled is None else override.enabled,
+                schedule=base.schedule if override.schedule is None else override.schedule,
                 settings={**base.settings, **override.settings},
             )
         return replace(self, modes=modes)
@@ -607,12 +638,52 @@ def _parse_chats(
     return ChatsConfig(group=group, dms=dms)
 
 
+_SCHEDULE_TIME = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+
+
+def _parse_schedule(value: object, where: str) -> ModeSchedule:
+    """Parse ``daily HH:MM`` or ``weekly <mon..sun> HH:MM`` into a ModeSchedule.
+
+    Args:
+        value: The raw TOML value; only a string with one of the two forms is accepted.
+        where: The config table's path (e.g. ``[modes.flashcards]``), named in the error.
+
+    Raises:
+        ConfigError: naming the bad value and the two accepted forms.
+    """
+    text = value.strip().lower() if isinstance(value, str) else ""
+    parts = text.split()
+    weekday: str | None = None
+    time_text = ""
+    if len(parts) == 2 and parts[0] == ScheduleKind.DAILY:
+        time_text = parts[1]
+    elif (
+        len(parts) == 3
+        and parts[0] == ScheduleKind.WEEKLY
+        and parts[1] in WEEKDAYS
+    ):
+        weekday, time_text = parts[1], parts[2]
+    match = _SCHEDULE_TIME.match(time_text)
+    if match is None:
+        raise ConfigError(
+            f"Bad schedule {value!r} in {where}: use \"daily HH:MM\" or "
+            f"\"weekly <mon..sun> HH:MM\", 24-hour clock, e.g. \"daily 07:30\" or "
+            f"\"weekly sun 19:00\"."
+        )
+    return ModeSchedule(
+        kind=ScheduleKind.DAILY if weekday is None else ScheduleKind.WEEKLY,
+        weekday=weekday,
+        hour=int(match.group(1)),
+        minute=int(match.group(2)),
+    )
+
+
 def _parse_group_modes(slug: str, raw: object) -> dict[str, ModeOverride]:
     """Build one group's per-plugin overrides from its ``modes`` sub-tables.
 
     Raises:
-        ConfigError: if ``modes`` or a mode body is not a table, or ``enabled`` is not
-            a boolean.
+        ConfigError: if ``modes`` or a mode body is not a table, ``enabled`` is not a
+            boolean, or ``schedule`` is malformed.
     """
     if not isinstance(raw, dict):
         raise ConfigError(
@@ -621,19 +692,26 @@ def _parse_group_modes(slug: str, raw: object) -> dict[str, ModeOverride]:
         )
     overrides: dict[str, ModeOverride] = {}
     for name, body in raw.items():
+        where = f"[groups.{slug}.modes.{name}]"
         if not isinstance(body, dict):
             raise ConfigError(
-                f"[groups.{slug}.modes.{name}] must be a table with optional 'enabled' "
+                f"{where} must be a table with optional 'enabled', 'schedule' "
                 f"and mode-specific knobs."
             )
         enabled = body.get("enabled")
         if enabled is not None and not isinstance(enabled, bool):
-            raise ConfigError(
-                f"[groups.{slug}.modes.{name}] enabled must be true or false, "
-                f"got {enabled!r}."
-            )
-        settings = {str(key): value for key, value in body.items() if key != "enabled"}
-        overrides[str(name)] = ModeOverride(enabled=enabled, settings=settings)
+            raise ConfigError(f"{where} enabled must be true or false, got {enabled!r}.")
+        schedule = (
+            _parse_schedule(body["schedule"], where) if "schedule" in body else None
+        )
+        settings = {
+            str(key): value
+            for key, value in body.items()
+            if key not in ("enabled", "schedule")
+        }
+        overrides[str(name)] = ModeOverride(
+            enabled=enabled, schedule=schedule, settings=settings
+        )
     return overrides
 
 
@@ -831,22 +909,32 @@ def _parse_modes(raw: dict[str, object]) -> dict[str, ModeConfig]:
     """Build the mode table from ``[modes.<name>]`` sub-tables.
 
     Raises:
-        ConfigError: if a mode's body is not a table or ``enabled`` is not a boolean.
+        ConfigError: if a mode's body is not a table, ``enabled`` is not a boolean, or
+            ``schedule`` is malformed.
     """
     modes: dict[str, ModeConfig] = {}
     for name, body in raw.items():
         if not isinstance(body, dict):
             raise ConfigError(
                 f"[modes.{name}] must be a table with an 'enabled' boolean and, "
-                f"optionally, mode-specific knobs."
+                f"optionally, a 'schedule' and mode-specific knobs."
             )
         enabled = body.get("enabled", True)
         if not isinstance(enabled, bool):
             raise ConfigError(
                 f"[modes.{name}] enabled must be true or false, got {enabled!r}."
             )
-        settings = {str(key): value for key, value in body.items() if key != "enabled"}
-        modes[str(name)] = ModeConfig(enabled=enabled, settings=settings)
+        schedule = (
+            _parse_schedule(body["schedule"], f"[modes.{name}]")
+            if "schedule" in body
+            else None
+        )
+        settings = {
+            str(key): value
+            for key, value in body.items()
+            if key not in ("enabled", "schedule")
+        }
+        modes[str(name)] = ModeConfig(enabled=enabled, schedule=schedule, settings=settings)
     return modes
 
 

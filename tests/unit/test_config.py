@@ -11,6 +11,8 @@ import pytest
 from babciobot.config import (
     UNSET_CHAT_ID,
     ConfigError,
+    ModeSchedule,
+    ScheduleKind,
     _load_dotenv,
     get_api_key,
     get_bot_token,
@@ -547,3 +549,160 @@ def test_fallback_that_is_not_a_table_raises(tmp_path):
     path = _write(tmp_path / "c.toml", _BASE + '[models]\ndefault="a"\nfallback="gemma4:31b"\n')
     with pytest.raises(ConfigError, match="must be a table"):
         load_config(path, load_secrets=False)
+
+
+# --- per-mode schedule (LAG-1430) ----------------------------------------------------
+
+
+def _schedule_toml(schedule_line: str) -> str:
+    return MINIMAL_LLM + f"[modes.flashcards]\nenabled = true\n{schedule_line}\n"
+
+
+def test_mode_schedule_is_a_frozen_value():
+    """Both forms share one typed value; nothing can change it after parsing."""
+    schedule = ModeSchedule(kind=ScheduleKind.WEEKLY, weekday="mon", hour=18, minute=5)
+    assert (schedule.kind, schedule.weekday, schedule.hour, schedule.minute) == (
+        "weekly", "mon", 18, 5,
+    )
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        schedule.hour = 8  # type: ignore[misc]
+
+
+def test_mode_without_schedule_has_none(tmp_path):
+    path = _write(tmp_path / "c.toml", MINIMAL_LLM + "[modes.flashcards]\nenabled = true\n")
+    assert load_config(path, load_secrets=False).mode_config("flashcards").schedule is None
+
+
+def test_daily_schedule_parses_hour_and_minute(tmp_path):
+    cfg = load_config(_write(tmp_path / "c.toml", _schedule_toml('schedule = "daily 07:30"')),
+                      load_secrets=False)
+
+    assert cfg.mode_config("flashcards").schedule == ModeSchedule(
+        kind=ScheduleKind.DAILY, weekday=None, hour=7, minute=30
+    )
+
+
+def test_weekly_schedule_parses_weekday_and_time(tmp_path):
+    cfg = load_config(
+        _write(tmp_path / "c.toml", _schedule_toml('schedule = "weekly mon 18:05"')),
+        load_secrets=False,
+    )
+
+    assert cfg.mode_config("flashcards").schedule == ModeSchedule(
+        kind=ScheduleKind.WEEKLY, weekday="mon", hour=18, minute=5
+    )
+
+
+def test_schedule_text_ignores_case_and_extra_spaces(tmp_path):
+    cfg = load_config(
+        _write(tmp_path / "c.toml", _schedule_toml('schedule = "  Weekly   Sun   09:00  "')),
+        load_secrets=False,
+    )
+
+    assert cfg.mode_config("flashcards").schedule == ModeSchedule(
+        kind=ScheduleKind.WEEKLY, weekday="sun", hour=9, minute=0
+    )
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "daily 24:00",
+        "daily 07:60",
+        "daily 7:30",
+        "daily 07:30:00",
+        "daily",
+        "weekly funday 07:30",
+        "weekly 07:30",
+        "hourly 07:30",
+        "",
+    ],
+)
+def test_bad_schedule_names_the_value(tmp_path, bad):
+    path = _write(tmp_path / "c.toml", _schedule_toml(f'schedule = "{bad}"'))
+
+    with pytest.raises(ConfigError, match="Bad schedule") as excinfo:
+        load_config(path, load_secrets=False)
+    assert repr(bad) in str(excinfo.value)
+
+
+def test_non_string_schedule_raises(tmp_path):
+    path = _write(tmp_path / "c.toml", _schedule_toml("schedule = 730"))
+
+    with pytest.raises(ConfigError, match="Bad schedule 730"):
+        load_config(path, load_secrets=False)
+
+
+SCHEDULE_GROUP_TOML = (
+    MINIMAL_LLM
+    + '[modes.flashcards]\nenabled = true\nschedule = "daily 07:30"\n'
+    + "[groups.g]\n"
+    + '[groups.g.modes.flashcards]\nschedule = "weekly fri 19:45"\n'
+)
+
+
+def test_group_schedule_override_merges_in_for_group(tmp_path):
+    cfg = load_config(_write(tmp_path / "c.toml", SCHEDULE_GROUP_TOML), load_secrets=False)
+
+    override = cfg.groups["g"].modes["flashcards"].schedule
+    assert override == ModeSchedule(
+        kind=ScheduleKind.WEEKLY, weekday="fri", hour=19, minute=45
+    )
+    assert cfg.for_group(cfg.groups["g"]).mode_config("flashcards").schedule == override
+    # The shared default is untouched by resolving the group.
+    assert cfg.mode_config("flashcards").schedule.weekday is None
+
+
+def test_group_override_without_schedule_keeps_the_mode_default(tmp_path):
+    path = _write(
+        tmp_path / "c.toml",
+        MINIMAL_LLM
+        + '[modes.picture]\nschedule = "daily 20:00"\n'
+        + "[groups.g]\n"
+        + '[groups.g.modes.picture]\nsource = "folder"\n',
+    )
+    cfg = load_config(path, load_secrets=False)
+
+    effective = cfg.for_group(cfg.groups["g"]).mode_config("picture")
+    assert effective.schedule == ModeSchedule(
+        kind=ScheduleKind.DAILY, weekday=None, hour=20, minute=0
+    )
+    assert effective.settings == {"source": "folder"}
+
+
+def test_group_schedule_applies_to_a_mode_with_no_shared_schedule(tmp_path):
+    path = _write(
+        tmp_path / "c.toml",
+        MINIMAL_LLM
+        + "[groups.g]\n"
+        + '[groups.g.modes.picture]\nschedule = "weekly sun 11:15"\n',
+    )
+    cfg = load_config(path, load_secrets=False)
+
+    assert cfg.for_group(cfg.groups["g"]).mode_config("picture").schedule == ModeSchedule(
+        kind=ScheduleKind.WEEKLY, weekday="sun", hour=11, minute=15
+    )
+
+
+def test_schedule_is_not_left_in_settings(tmp_path):
+    cfg = load_config(_write(tmp_path / "c.toml", SCHEDULE_GROUP_TOML), load_secrets=False)
+
+    assert "schedule" not in cfg.mode_config("flashcards").settings
+    assert "schedule" not in cfg.groups["g"].modes["flashcards"].settings
+
+
+def test_bad_group_schedule_names_the_group_path(tmp_path):
+    path = _write(
+        tmp_path / "c.toml",
+        MINIMAL_LLM + "[groups.g]\n" + '[groups.g.modes.picture]\nschedule = "daily 25:00"\n',
+    )
+
+    with pytest.raises(ConfigError, match=r"groups\.g\.modes\.picture") as excinfo:
+        load_config(path, load_secrets=False)
+    assert "25:00" in str(excinfo.value)
+
+
+def test_real_config_example_shows_both_schedule_forms():
+    cfg = load_config(REPO_CONFIG, load_secrets=False)
+    assert cfg.mode_config("flashcards").schedule.kind is ScheduleKind.DAILY
+    assert cfg.mode_config("heartbeat").schedule.kind is ScheduleKind.WEEKLY
