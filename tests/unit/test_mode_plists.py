@@ -185,3 +185,70 @@ def test_jobs_skip_disabled_and_unscheduled_modes(tmp_path):
         "Minute": 0,
         "Weekday": 0,
     }
+
+
+def test_group_override_moves_the_schedule_and_group_disable_skips(tmp_path):
+    config = load_config(
+        _write_config(
+            tmp_path,
+            "[groups.ania-piotr]\n"
+            "[groups.ania-piotr.modes.flashcards]\nschedule = 'weekly fri 19:45'\n"
+            "[groups.piotr]\n"
+            "[groups.piotr.modes.flashcards]\nenabled = false\n"
+            "[modes.flashcards]\nschedule = 'daily 07:30'\n",
+        ),
+        load_secrets=False,
+    )
+
+    jobs = render_jobs(config, repo_root=REPO_ROOT)
+
+    assert [job.label for job in jobs] == ["com.babciobot.flashcards.ania-piotr"]
+    plist = plistlib.loads(jobs[0].plist.encode("utf-8"))
+    assert plist["StartCalendarInterval"] == {"Hour": 19, "Minute": 45, "Weekday": 5}
+    assert jobs[0].group == "ania-piotr"
+
+
+def test_group_can_enable_a_globally_disabled_mode(tmp_path):
+    config = load_config(
+        _write_config(
+            tmp_path,
+            "[modes.picture]\nenabled = false\nschedule = 'daily 18:00'\n"
+            "[groups.g]\n[groups.g.modes.picture]\nenabled = true\n",
+        ),
+        load_secrets=False,
+    )
+
+    jobs = render_jobs(config, repo_root=REPO_ROOT)
+
+    assert [job.label for job in jobs] == ["com.babciobot.picture.g"]
+    plist = plistlib.loads(jobs[0].plist.encode("utf-8"))
+    assert plist["ProgramArguments"][-2:] == ["--group", "g"]
+
+
+def test_legacy_config_uses_bare_label_and_main_group(tmp_path):
+    config = load_config(
+        _write_config(tmp_path, "[modes.flashcards]\nschedule = 'daily 07:30'\n"),
+        load_secrets=False,
+    )
+
+    jobs = render_jobs(config, repo_root=REPO_ROOT)
+
+    assert [job.label for job in jobs] == ["com.babciobot.flashcards"]
+    plist = plistlib.loads(jobs[0].plist.encode("utf-8"))
+    assert plist["ProgramArguments"] == [
+        f"{REPO_ROOT}/bin/run-mode",
+        "flashcards",
+        "--group",
+        "main",
+    ]
+
+
+def test_shipped_example_config_renders_its_scheduled_modes():
+    config = load_config(REPO_ROOT / "config.example.toml", load_secrets=False)
+
+    jobs = render_jobs(config, repo_root=REPO_ROOT)
+
+    assert [job.label for job in jobs] == [
+        "com.babciobot.flashcards.ania-piotr",
+        "com.babciobot.heartbeat.ania-piotr",
+    ]
