@@ -48,20 +48,15 @@ def test_template_placeholders_and_safety():
 
 def test_render_plists_for_daily_and_weekly_schedules(tmp_path):
     label = "com.babciobot.flashcards.ania-piotr"
-    text = render_plist(
-        label=label, mode="flashcards", group="ania-piotr",
-        schedule=ModeSchedule(ScheduleKind.DAILY, None, 7, 30),
-        repo_root=REPO_ROOT, log_dir=tmp_path,
-    )
+    text = render_plist(label=label, mode="flashcards", group="ania-piotr",
+                        schedule=ModeSchedule(ScheduleKind.DAILY, None, 7, 30), repo_root=REPO_ROOT, log_dir=tmp_path)
     plist = _parse(text)
     assert plist["Label"] == label
     assert plist["ProgramArguments"] == [f"{REPO_ROOT}/bin/run-mode", "flashcards", "--group", "ania-piotr"]
     assert plist["StartCalendarInterval"] == {"Hour": 7, "Minute": 30}
     assert plist["StandardOutPath"] == f"{tmp_path}/{label}.out.log"
-    weekly = render_plist(
-        label="com.babciobot.heartbeat.g", mode="heartbeat", group="g",
-        schedule=ModeSchedule(ScheduleKind.WEEKLY, "sun", 19, 0), repo_root=REPO_ROOT,
-    )
+    weekly = render_plist(label="com.babciobot.heartbeat.g", mode="heartbeat", group="g",
+                          schedule=ModeSchedule(ScheduleKind.WEEKLY, "sun", 19, 0), repo_root=REPO_ROOT)
     assert _parse(weekly)["StartCalendarInterval"] == {"Hour": 19, "Minute": 0, "Weekday": 0}
     if sys.platform == "darwin" and shutil.which("plutil"):
         target = tmp_path / "mode.plist"
