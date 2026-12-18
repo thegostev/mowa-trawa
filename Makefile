@@ -1,7 +1,7 @@
 PY := .venv/bin/python
 PYTEST := $(PY) -m pytest
 
-.PHONY: check lint type test live setup
+.PHONY: check lint type test live setup upgrade
 
 # The gate before every commit. Offline only.
 check: lint type test
@@ -19,10 +19,24 @@ test:
 live:
 	$(PYTEST) tests -m live -v
 
+# The lock is authoritative: install it first, then the package without re-resolving.
 setup:
 	/opt/homebrew/bin/python3.12 -m venv .venv
-	.venv/bin/pip install -e ".[dev]"
+	.venv/bin/pip install -r requirements.lock
+	.venv/bin/pip install -e . --no-deps
 	git config core.hooksPath .githooks
+
+# Refresh the lock from pyproject.toml on purpose (needs network), reinstall it into the
+# venv, then run the gate.
+upgrade:
+	@if command -v uv >/dev/null 2>&1; then \
+		uv pip compile --extra dev pyproject.toml -o requirements.lock; \
+	else \
+		.venv/bin/pip install pip-tools && \
+		.venv/bin/pip-compile --extra dev pyproject.toml -o requirements.lock; \
+	fi
+	.venv/bin/pip install -r requirements.lock
+	$(MAKE) check
 
 # Install the committed git hooks only (no venv work).
 hooks:
