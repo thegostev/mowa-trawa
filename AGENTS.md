@@ -12,10 +12,11 @@ before editing: name the files and the reason.
 ## Commands
 
 ```bash
-make setup                                    # venv + pip install -e ".[dev]"
+make setup                                    # venv + requirements.lock + hooks
 make check                                    # ruff + mypy + offline tests: THE gate
 make test                                     # offline tests only, for quick loops
 make live                                     # needs OLLAMA_API_KEY + network
+make upgrade                                  # refresh the lock, reinstall, then make check
 .venv/bin/python scripts/run_bot.py --check   # validate config + token
 ```
 

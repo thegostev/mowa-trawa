@@ -98,8 +98,11 @@ Under the hood: the bot uses long-polling, so there is no public IP, no webhook 
 ```bash
 git clone https://github.com/thegostev/mowa-trawa.git
 cd mowa-trawa
-make setup        # .venv with Python 3.12, dev deps, git hooks
+make setup        # .venv with Python 3.12, locked deps (requirements.lock), git hooks
 ```
+
+`make setup` installs the exact versions pinned in `requirements.lock`. Later dependency
+upgrades go through `make upgrade` and `make check`.
 
 **2. Create your config**
 
@@ -162,7 +165,12 @@ bin/run-mode flashcards --group <slug>                 # real post
 ```bash
 make check    # ruff + mypy + offline tests - the gate before every commit
 make live     # tests that call Ollama Cloud (needs a key + network)
+make upgrade  # refresh requirements.lock, reinstall, then make check
 ```
+
+`make setup` installs the exact versions pinned in `requirements.lock`. Dependency upgrades
+go through `make upgrade` and `make check`: `make upgrade` refreshes the lock from
+`pyproject.toml`, reinstalls it into `.venv`, and runs the gate.
 
 | Read next | For |
 | --- | --- |
