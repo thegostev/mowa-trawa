@@ -181,16 +181,29 @@ async def test_the_loop_stops_pinging_when_polling_goes_stale(
     bot = LivenessBot(token="123456:TEST")
     bot.poll_liveness.mark_success()
     sender = CountingSender()
+    # Each new poll check follows the completion of the previous worker-thread ping.
+    # Advance the clock at that boundary, never while a ping is still in flight.
+    checked_stale_twice = asyncio.Event()
+    is_fresh = bot.poll_liveness.is_fresh
+    checks = 0
+
+    def advance_at_second_check(window: float) -> bool:
+        """Expire the first poll and observe two more turns of the real loop."""
+        nonlocal checks
+        checks += 1
+        if checks == 2:
+            fake_time.now += PING_FRESH_WINDOW_SECONDS + 1
+        if checks == 3:
+            checked_stale_twice.set()
+        return is_fresh(window)
+
+    monkeypatch.setattr(bot.poll_liveness, "is_fresh", advance_at_second_check)
     task = await start_ping_loop(
         _application(bot), tmp_config, interval_seconds=0.01, sender=sender
     )
     try:
-        await asyncio.sleep(0.1)
-        pings_while_alive = len(sender.endpoints)
-        assert pings_while_alive >= 1
-        fake_time.now += PING_FRESH_WINDOW_SECONDS + 1
-        await asyncio.sleep(0.1)
-        assert len(sender.endpoints) == pings_while_alive
+        await asyncio.wait_for(checked_stale_twice.wait(), timeout=2)
+        assert len(sender.endpoints) == 1
     finally:
         task.cancel()
 
