@@ -24,18 +24,19 @@ setup:
 	/opt/homebrew/bin/python3.12 -m venv .venv
 	.venv/bin/pip install -r requirements.lock
 	.venv/bin/pip install -e . --no-deps
+	$(PY) -m pip check
 	git config core.hooksPath .githooks
 
 # Refresh the lock from pyproject.toml on purpose (needs network), reinstall it into the
 # venv, then run the gate.
 upgrade:
 	@if command -v uv >/dev/null 2>&1; then \
-		uv pip compile --extra dev pyproject.toml -o requirements.lock; \
+		uv pip compile --upgrade --extra dev pyproject.toml -o requirements.lock; \
 	else \
 		.venv/bin/pip install pip-tools && \
-		.venv/bin/pip-compile --extra dev pyproject.toml -o requirements.lock; \
+		.venv/bin/pip-compile --upgrade --extra dev pyproject.toml -o requirements.lock; \
 	fi
-	.venv/bin/pip install -r requirements.lock
+	$(MAKE) setup
 	$(MAKE) check
 
 # Install the committed git hooks only (no venv work).

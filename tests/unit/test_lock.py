@@ -13,6 +13,8 @@ import re
 import tomllib
 from pathlib import Path
 
+from packaging.requirements import Requirement
+
 ROOT = Path(__file__).resolve().parents[2]
 PYPROJECT = ROOT / "pyproject.toml"
 LOCK = ROOT / "requirements.lock"
@@ -125,11 +127,21 @@ def test_upgrade_refreshes_the_lock_reinstalls_it_and_runs_check() -> None:
     """make upgrade regenerates the lock (uv, pip-compile fallback), reinstalls it, then checks."""
     recipes = _makefile_target("upgrade")
     text = "\n".join(recipes)
-    assert "uv pip compile --extra dev pyproject.toml -o requirements.lock" in text
-    assert "pip-compile --extra dev pyproject.toml -o requirements.lock" in text
-    assert any("pip install -r requirements.lock" in r for r in recipes), (
-        f"upgrade does not reinstall the lock: {recipes}"
-    )
+    assert "uv pip compile --upgrade --extra dev pyproject.toml -o requirements.lock" in text
+    assert "pip-compile --upgrade --extra dev pyproject.toml -o requirements.lock" in text
+    assert "$(MAKE) setup" in recipes
     assert any(re.search(r"(\$\(MAKE\)|\bmake)\s+check\b", r) for r in recipes), (
         f"upgrade does not run check: {recipes}"
     )
+
+
+def test_locked_versions_satisfy_runtime_and_dev_ranges() -> None:
+    """Fail if a direct dependency is pinned outside the declared range."""
+    pins = _lock_pins()
+    conflicts = []
+    for spec in _runtime_requirements() + _dev_requirements():
+        req = Requirement(spec)
+        version = pins[_normalise(req.name)]
+        if version not in req.specifier:
+            conflicts.append(f"{req.name}=={version} violates {req.specifier}")
+    assert not conflicts, conflicts
