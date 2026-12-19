@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- launchd calendar job for one scheduled mode run (LAG-1431); rendered by scripts/render_mode_plists.py. -->
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>__LABEL__</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>__REPO_ROOT__/bin/run-mode</string>
+        <string>__MODE__</string>
+        <string>--group</string>
+        <string>__GROUP__</string>
+    </array>
+    <key>WorkingDirectory</key><string>__REPO_ROOT__</string>
+    <!-- __SCHEDULE_COMMENT__ -->
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key><integer>__HOUR__</integer>
+        <key>Minute</key><integer>__MINUTE__</integer>__WEEKDAY_LINE__
+    </dict>
+    <key>StandardOutPath</key><string>__LOG_DIR__/__LABEL__.out.log</string>
+    <key>StandardErrorPath</key><string>__LOG_DIR__/__LABEL__.err.log</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+        <key>LANG</key><string>en_US.UTF-8</string>
+        <key>PYTHONUNBUFFERED</key><string>1</string>
+    </dict>
+</dict>
+</plist>

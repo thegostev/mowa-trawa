@@ -1,0 +1,153 @@
+"""Offline checks for the per-mode launchd calendar jobs (LAG-1431)."""
+
+from __future__ import annotations
+
+import plistlib
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+from babciobot.config import Config, ModeSchedule, ScheduleKind, load_config
+from scripts.render_mode_plists import calendar_interval, label_for, main, render_jobs, render_plist
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+MINIMAL_LLM = "[llm]\nbase_url='x'\ntimeout_seconds=1\nmax_retries=0\nretry_backoff_seconds=0.0\n"
+TEMPLATE_PATH = REPO_ROOT / "packaging" / "launchd" / "com.babciobot.mode.plist.template"
+
+
+def _write_config(tmp_path: Path, body: str) -> Path:
+    path = tmp_path / "config.toml"
+    path.write_text(MINIMAL_LLM + body, encoding="utf-8")
+    return path
+
+
+def _load(tmp_path: Path, body: str) -> Config:
+    return load_config(_write_config(tmp_path, body), load_secrets=False)
+
+
+def _parse(text: str) -> dict[str, object]:
+    return plistlib.loads(text.encode("utf-8"))
+
+
+def test_template_placeholders_and_safety():
+    text = TEMPLATE_PATH.read_text(encoding="utf-8")
+    tokens = ("__LABEL__", "__MODE__", "__GROUP__", "__HOUR__", "__MINUTE__",
+              "__WEEKDAY_LINE__", "__LOG_DIR__", "__REPO_ROOT__")
+    for token in tokens:
+        assert token in text
+    assert "KeepAlive" not in text and "RunAtLoad" not in text
+    assert label_for("flashcards") == "com.babciobot.flashcards"
+    assert label_for("flashcards", "ania-piotr") == "com.babciobot.flashcards.ania-piotr"
+    daily = ModeSchedule(ScheduleKind.DAILY, None, 7, 30)
+    assert calendar_interval(daily) == {"Hour": 7, "Minute": 30}
+    for index, day in enumerate(("mon", "tue", "wed", "thu", "fri", "sat", "sun"), start=1):
+        weekly = ModeSchedule(ScheduleKind.WEEKLY, day, 19, 0)
+        assert calendar_interval(weekly) == {"Hour": 19, "Minute": 0, "Weekday": index % 7}
+
+
+def test_render_plists_for_daily_and_weekly_schedules(tmp_path):
+    label = "com.babciobot.flashcards.ania-piotr"
+    text = render_plist(label=label, mode="flashcards", group="ania-piotr",
+                        schedule=ModeSchedule(ScheduleKind.DAILY, None, 7, 30), repo_root=REPO_ROOT, log_dir=tmp_path)
+    plist = _parse(text)
+    assert plist["Label"] == label
+    assert plist["ProgramArguments"] == [f"{REPO_ROOT}/bin/run-mode", "flashcards", "--group", "ania-piotr"]
+    assert plist["StartCalendarInterval"] == {"Hour": 7, "Minute": 30}
+    assert plist["StandardOutPath"] == f"{tmp_path}/{label}.out.log"
+    weekly = render_plist(label="com.babciobot.heartbeat.g", mode="heartbeat", group="g",
+                          schedule=ModeSchedule(ScheduleKind.WEEKLY, "sun", 19, 0), repo_root=REPO_ROOT)
+    assert _parse(weekly)["StartCalendarInterval"] == {"Hour": 19, "Minute": 0, "Weekday": 0}
+    if sys.platform == "darwin" and shutil.which("plutil"):
+        target = tmp_path / "mode.plist"
+        target.write_text(text, encoding="utf-8")
+        subprocess.run(["plutil", "-lint", str(target)], check=True, capture_output=True)
+
+
+def test_jobs_skip_disabled_and_apply_group_overrides(tmp_path):
+    config = _load(
+        tmp_path,
+        "[groups.ania-piotr]\n[groups.ania-piotr.modes.flashcards]\nschedule = 'weekly fri 19:45'\n"
+        "[groups.piotr]\n[groups.piotr.modes.flashcards]\nenabled = false\n"
+        "[modes.flashcards]\nschedule = 'daily 07:30'\n"
+        "[modes.heartbeat]\nschedule = 'weekly sun 19:00'\n"
+        "[modes.picture]\nenabled = false\nschedule = 'daily 12:00'\n"
+        "[modes.template]\nenabled = true\n"
+        "[groups.piotr.modes.picture]\nenabled = true\nschedule = 'daily 18:00'\n",
+    )
+    jobs = render_jobs(config, repo_root=REPO_ROOT)
+    assert [(j.label, j.group) for j in jobs] == [
+        ("com.babciobot.flashcards.ania-piotr", "ania-piotr"),
+        ("com.babciobot.heartbeat.ania-piotr", "ania-piotr"),
+        ("com.babciobot.heartbeat.piotr", "piotr"),
+        ("com.babciobot.picture.piotr", "piotr"),
+    ]
+    first = _parse(jobs[0].plist)
+    assert first["ProgramArguments"] == [f"{REPO_ROOT}/bin/run-mode", "flashcards", "--group", "ania-piotr"]
+    assert first["StartCalendarInterval"] == {"Hour": 19, "Minute": 45, "Weekday": 5}
+    legacy = render_jobs(_load(tmp_path, "[modes.flashcards]\nschedule = 'daily 07:30'\n"), repo_root=REPO_ROOT)
+    assert [j.label for j in legacy] == ["com.babciobot.flashcards"]
+    assert _parse(legacy[0].plist)["ProgramArguments"] == [f"{REPO_ROOT}/bin/run-mode", "flashcards", "--group", "main"]
+    example = load_config(REPO_ROOT / "config.example.toml", load_secrets=False)
+    assert [j.label for j in render_jobs(example, repo_root=REPO_ROOT)] == [
+        "com.babciobot.flashcards.ania-piotr", "com.babciobot.heartbeat.ania-piotr",
+    ]
+
+
+TWO = "[groups.g]\n[modes.flashcards]\nschedule = 'daily 07:30'\n[modes.heartbeat]\nschedule = 'weekly sun 19:00'\n"
+BASE = ["--repo-root", str(REPO_ROOT)]
+
+
+def test_main_prints_plists_and_reports_config_errors(tmp_path, capsys):
+    path = _write_config(
+        tmp_path,
+        "[groups.g]\n[modes.flashcards]\nschedule = 'daily 07:30'\n"
+        "[modes.picture]\nenabled = false\nschedule = 'daily 12:00'\n",
+    )
+    assert main(["--config", str(path), *BASE]) == 0
+    out = capsys.readouterr().out
+    assert "<string>com.babciobot.flashcards.g</string>" in out
+    assert "com.babciobot.picture.g" not in out and "<integer>7</integer>" in out
+    assert main(["--config", str(tmp_path / "nope.toml")]) == 2
+    assert "config error" in capsys.readouterr().err
+
+
+def test_main_output_dir_writes_one_plist_per_job_and_dry_run_writes_nothing(tmp_path, capsys):
+    config_path = _write_config(tmp_path, TWO)
+    out_dir = tmp_path / "agents"
+    args = ["--config", str(config_path), *BASE, "--output-dir", str(out_dir)]
+    assert main([*args, "--dry-run"]) == 0
+    assert not out_dir.exists()
+    assert "[dry-run] would write" in capsys.readouterr().err
+    assert main(args) == 0
+    assert sorted(path.name for path in out_dir.iterdir()) == [
+        "com.babciobot.flashcards.g.plist", "com.babciobot.heartbeat.g.plist",
+    ]
+    plist = plistlib.loads((out_dir / "com.babciobot.flashcards.g.plist").read_bytes())
+    assert plist["Label"] == "com.babciobot.flashcards.g"
+    assert "com.babciobot.flashcards.g.plist" in capsys.readouterr().err
+
+
+def test_install_help_prints_commands_and_says_when_nothing_to_install(tmp_path, capsys):
+    config_path = _write_config(tmp_path, TWO)
+    out_dir = tmp_path / "agents"
+    code = main(["--config", str(config_path), *BASE, "--output-dir", str(out_dir), "--install-help"])
+    assert code == 0 and not out_dir.exists()
+    out = capsys.readouterr().out
+    for label in ("com.babciobot.flashcards.g", "com.babciobot.heartbeat.g"):
+        target = f"~/Library/LaunchAgents/{label}.plist"
+        assert f"plutil -lint {target}" in out
+        assert f"launchctl bootstrap gui/$(id -u) {target}" in out
+    disabled = _write_config(tmp_path, "[modes.flashcards]\nenabled = false\nschedule = 'daily 07:30'\n")
+    assert main(["--config", str(disabled), "--install-help"]) == 0
+    assert "nothing to install" in capsys.readouterr().out
+
+
+def test_makefile_exposes_the_print_only_schedule_targets():
+    make = shutil.which("make")
+    assert make is not None
+    targets = (("schedule-plists", "--config config.toml"), ("schedule-install-help", "--install-help"))
+    for target, flag in targets:
+        result = subprocess.run([make, "-n", target], cwd=REPO_ROOT, capture_output=True, text=True, check=False)
+        assert result.returncode == 0, result.stderr
+        assert "scripts/render_mode_plists.py" in result.stdout and flag in result.stdout
