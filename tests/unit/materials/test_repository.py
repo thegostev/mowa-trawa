@@ -368,6 +368,77 @@ def test_reopening_an_old_material_closes_the_current_talk(repo, learner_id):
     assert repo.get_talk(current.id).closed_at == "2026-12-10T11:00:00+00:00"
 
 
+def test_open_free_talk_creates_a_talk_without_material(repo, learner_id):
+    talk = repo.open_free_talk(learner_id=learner_id, now_iso="2026-12-10T09:00:00+00:00")
+    assert isinstance(talk, Talk)
+    assert talk.id > 0
+    assert talk.learner_id == learner_id
+    assert talk.material_id is None
+    assert talk.started_at == "2026-12-10T09:00:00+00:00"
+    assert talk.last_active_at == talk.started_at
+    assert talk.closed_at is None
+
+
+def test_open_free_talk_reuses_the_active_free_talk(repo, learner_id):
+    first = repo.open_free_talk(learner_id=learner_id, now_iso="2026-12-10T09:00:00+00:00")
+    second = repo.open_free_talk(learner_id=learner_id, now_iso="2026-12-10T09:30:00+00:00")
+    assert second.id == first.id
+    assert second.started_at == first.started_at
+    assert second.last_active_at == "2026-12-10T09:30:00+00:00"
+
+
+def test_reopening_a_closed_free_talk_keeps_its_history(repo, learner_id):
+    first = repo.open_free_talk(learner_id=learner_id, now_iso="2026-12-10T09:00:00+00:00")
+    assert repo.close_talk(first.id, now_iso="2026-12-10T10:00:00+00:00") is True
+    reopened = repo.open_free_talk(learner_id=learner_id, now_iso="2026-12-10T11:00:00+00:00")
+    assert reopened.id == first.id
+    assert reopened.closed_at is None
+    assert reopened.last_active_at == "2026-12-10T11:00:00+00:00"
+
+
+def test_open_free_talk_closes_the_learners_open_material_talk(repo, learner_id):
+    material_talk = repo.open_talk(
+        learner_id=learner_id,
+        material_id=_material(repo).id,
+        now_iso="2026-12-10T09:00:00+00:00",
+    )
+    free = repo.open_free_talk(learner_id=learner_id, now_iso="2026-12-10T09:30:00+00:00")
+    assert free.closed_at is None
+    closed = repo.get_talk(material_talk.id)
+    assert closed is not None and closed.closed_at == "2026-12-10T09:30:00+00:00"
+
+
+def test_opening_a_material_talk_closes_the_open_free_talk(repo, learner_id):
+    free = repo.open_free_talk(learner_id=learner_id, now_iso="2026-12-10T09:00:00+00:00")
+    material_talk = repo.open_talk(
+        learner_id=learner_id,
+        material_id=_material(repo).id,
+        now_iso="2026-12-10T09:30:00+00:00",
+    )
+    assert material_talk.closed_at is None
+    closed_free = repo.get_talk(free.id)
+    assert closed_free is not None and closed_free.closed_at == "2026-12-10T09:30:00+00:00"
+
+
+def test_open_free_talk_requires_an_existing_learner(repo):
+    with pytest.raises(sqlite3.IntegrityError):
+        repo.open_free_talk(learner_id=999, now_iso=utc_now_iso())
+
+
+def test_find_free_talk_ignores_material_talks(repo, learner_id):
+    repo.open_talk(
+        learner_id=learner_id, material_id=_material(repo).id, now_iso=utc_now_iso()
+    )
+    assert repo.find_free_talk(learner_id) is None
+
+
+def test_find_free_talk_returns_the_newest_free_talk(repo, learner_id):
+    talk = repo.open_free_talk(learner_id=learner_id, now_iso="2026-12-10T09:00:00+00:00")
+    repo.close_talk(talk.id, now_iso="2026-12-10T10:00:00+00:00")
+    reopened = repo.open_free_talk(learner_id=learner_id, now_iso="2026-12-10T11:00:00+00:00")
+    assert repo.find_free_talk(learner_id) == reopened
+
+
 def test_elements_for_mode_in_group_filters_group_and_failed(repo):
     """Only this group's non-failed rows count; other groups and failed sends do not."""
 
