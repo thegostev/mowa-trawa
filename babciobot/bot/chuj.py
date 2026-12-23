@@ -66,14 +66,24 @@ def read_prompt(path: Path | None = None) -> str:
 def tell_joke(client: Any, *, prompt_path: Path | None = None) -> Joke | None:
     """Ask the ``chuj`` LLM job for one street-slang joke and its translation.
 
+    Returns None when the prompt cannot be read or the model call fails.
+
     Args:
         client: An ``LLMClient`` (or fake) whose ``complete_json`` logs each attempt.
         prompt_path: Override the committed prompt (tests).
     """
-    prompt = read_prompt(prompt_path)
-    reply = client.complete_json(
-        JOB,
-        [{"role": "user", "content": prompt}],
-        _JokeReply,
-    )
+    try:
+        prompt = read_prompt(prompt_path)
+    except PromptError as exc:
+        LOG.warning("chuj job skipped: %s", exc)
+        return None
+    try:
+        reply = client.complete_json(
+            JOB,
+            [{"role": "user", "content": prompt}],
+            _JokeReply,
+        )
+    except Exception as exc:  # noqa: BLE001 - the easter egg must never break the bot
+        LOG.warning("chuj job failed: %s: %s", type(exc).__name__, exc)
+        return None
     return Joke(polish=reply.polish, ukrainian=reply.ukrainian)

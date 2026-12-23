@@ -76,3 +76,62 @@ def test_tell_joke_returns_the_joke_and_logs_under_chuj(tmp_config: Any) -> None
     assert rows[0]["status"] == "ok"
     client.close()
     log.close()
+
+
+@pytest.mark.parametrize("name", ["missing.md", "empty.md"])
+def test_tell_joke_returns_none_on_prompt_failure(
+    tmp_path: Path, tmp_config: Any, caplog: pytest.LogCaptureFixture, name: str
+) -> None:
+    """A missing or blank prompt returns None, logs a warning, and never calls the model."""
+    path = tmp_path / name
+    if name == "empty.md":
+        path.write_text(" \n", encoding="utf-8")
+    config = replace(tmp_config, models={"chuj": "fake-model"})
+    client, completions, log = _client(config, [])
+
+    assert chuj.tell_joke(client, prompt_path=path) is None
+
+    assert completions.calls == []
+    assert "chuj job skipped" in caplog.text
+    client.close()
+    log.close()
+
+
+def test_tell_joke_returns_none_and_logs_every_failed_attempt(tmp_config: Any) -> None:
+    """Bad model output returns None; every retry attempt is logged under job chuj."""
+    config = replace(tmp_config, models={"chuj": "fake-model"})
+    client, completions, log = _client(config, ["not json", "still not json"])
+
+    assert chuj.tell_joke(client) is None
+
+    assert len(completions.calls) == 2
+    rows = log.recent(10)
+    assert len(rows) == 2
+    assert all(row["job"] == "chuj" and row["status"] == "error" for row in rows)
+    client.close()
+    log.close()
+
+
+def test_tell_joke_returns_none_when_no_model_is_configured(tmp_config: Any) -> None:
+    """A missing model configuration is a model failure, not an exception."""
+    client, completions, log = _client(tmp_config, [])
+
+    assert chuj.tell_joke(client) is None
+
+    assert completions.calls == []
+    client.close()
+    log.close()
+
+
+def test_tell_joke_returns_none_on_blank_joke(tmp_config: Any) -> None:
+    """An empty Polish or Ukrainian field is rejected at the JSON edge and returns None."""
+    config = replace(tmp_config, models={"chuj": "fake-model"})
+    blank = json.dumps({"polish": "   ", "ukrainian": "Привіт"})
+    client, completions, log = _client(config, [blank, blank])
+
+    assert chuj.tell_joke(client) is None
+
+    assert len(completions.calls) == 2
+    assert all(row["status"] == "error" for row in log.recent(10))
+    client.close()
+    log.close()
