@@ -27,10 +27,12 @@ from pathlib import Path
 # Run as `python scripts/prepare_deploy_config.py` without installing.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from babciobot.config import DEFAULT_DB_PATH, ConfigError, load_config
-
-#: Path parts that mark a synced notes folder. The live bot must keep its files out of them.
-SYNCED_MARKERS = ("/Documents/Obsidian/", "iCloud~md~obsidian", "/Mobile Documents/")
+from babciobot.config import (
+    DEFAULT_DB_PATH,
+    ConfigError,
+    is_synced_path,
+    load_config,
+)
 
 _NEXT_HEADER = re.compile(r"^\[", re.MULTILINE)
 
@@ -68,7 +70,7 @@ def set_db_path(text: str, db_path: str) -> str:
 
 def synced_paths(paths: dict[str, Path]) -> list[str]:
     """Return the names of the paths that sit inside a synced notes folder."""
-    return [name for name, path in paths.items() if any(m in str(path) for m in SYNCED_MARKERS)]
+    return [name for name, path in paths.items() if is_synced_path(path)]
 
 
 def main(argv: list[str] | None = None) -> int:
