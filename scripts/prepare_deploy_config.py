@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Copy the live config.toml into the deploy clone with the log dir moved out (LAG-1215).
+"""Copy the live config.toml into the deploy clone with paths moved out (LAG-1215, LAG-1453).
 
 The deploy clone runs the bot outside the synced vault. Its config is the vault clone's
-``config.toml`` with one change: ``[logs] dir`` points at ``~/Library/Logs/babciobot``.
-After writing, the config is loaded and checked: nothing the live bot writes (database,
-logs) or reads secrets from (``.env``) may sit inside a synced notes folder.
+``config.toml`` with two changes: ``[logs] dir`` points at ``~/Library/Logs/babciobot``
+and ``[storage] db_path`` at ``--db-path`` (default ``~/Projects/babciobot/babciobot.db``
+next to ``.env``). So the bot and every mode run started from the clone share the DB
+outside the vault. A ``--db-path`` inside a synced folder is refused. After writing, the
+config is loaded and checked: nothing the live bot writes (database, logs) or reads
+secrets from (``.env``) may sit inside a synced notes folder.
 
 Examples:
     .venv/bin/python scripts/prepare_deploy_config.py --source ~/vault/mowa-trawa/config.toml \
@@ -24,7 +27,7 @@ from pathlib import Path
 # Run as `python scripts/prepare_deploy_config.py` without installing.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from babciobot.config import ConfigError, load_config
+from babciobot.config import DEFAULT_DB_PATH, ConfigError, load_config
 
 #: Path parts that mark a synced notes folder. The live bot must keep its files out of them.
 SYNCED_MARKERS = ("/Documents/Obsidian/", "iCloud~md~obsidian", "/Mobile Documents/")
@@ -74,12 +77,27 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--source", type=Path, required=True, help="The live config.toml to copy.")
     parser.add_argument("--target", type=Path, required=True, help="config.toml in the deploy clone.")
     parser.add_argument("--log-dir", default="~/Library/Logs/babciobot", help="New [logs] dir.")
+    parser.add_argument(
+        "--db-path",
+        default=str(DEFAULT_DB_PATH),
+        help="New [storage] db_path, outside the vault (default: the deployed DB path).",
+    )
     parser.add_argument("--dry-run", action="store_true", help="Check and print; write nothing.")
     args = parser.parse_args(argv)
 
     source = args.source.expanduser()
     target = args.target.expanduser()
+    bad_args = {
+        "--db-path": Path(args.db_path).expanduser(),
+        "--log-dir": Path(args.log_dir).expanduser(),
+    }
+    bad = synced_paths(bad_args)
+    if bad:
+        _say(f"refusing: {', '.join(bad)} inside a synced folder; pass a path outside the vault")
+        return 1
+
     text = set_logs_dir(source.read_text(encoding="utf-8"), args.log_dir)
+    text = set_db_path(text, args.db_path)
     tomllib.loads(text)  # refuse to write a file that no longer parses
 
     if args.dry_run:

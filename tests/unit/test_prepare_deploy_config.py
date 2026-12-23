@@ -102,8 +102,39 @@ def test_dry_run_writes_nothing(tmp_path: Path):
     assert not target.exists()
 
 
-def test_refuses_a_database_inside_the_vault(tmp_path: Path):
+def test_rewrites_a_vault_database_to_the_outside_default(tmp_path: Path):
+    """A live config pointing inside the vault is rewritten for the deploy clone (LAG-1453)."""
     source = _write_source(tmp_path, "/Users/a/Documents/Obsidian/V/data/b.db")
     target = tmp_path / "clone" / "config.toml"
-    assert main(["--source", str(source), "--target", str(target), "--log-dir", str(tmp_path)]) == 1
+    assert main(["--source", str(source), "--target", str(target), "--log-dir", str(tmp_path)]) == 0
+    data = tomllib.loads(target.read_text(encoding="utf-8"))
+    assert data["storage"]["db_path"] == "~/Projects/babciobot/babciobot.db"
+    assert data["logs"]["dir"] == str(tmp_path)
+
+
+def test_db_path_flag_overrides_the_source(tmp_path: Path):
+    source = _write_source(tmp_path, "/Users/a/Documents/Obsidian/V/data/b.db")
+    target = tmp_path / "clone" / "config.toml"
+    outside = f"{tmp_path}/outside/babciobot.db"
+    code = main(
+        [
+            "--source", str(source), "--target", str(target),
+            "--log-dir", str(tmp_path), "--db-path", outside,
+        ]
+    )
+    assert code == 0
+    assert tomllib.loads(target.read_text(encoding="utf-8"))["storage"]["db_path"] == outside
+
+
+def test_refuses_a_db_path_inside_the_vault(tmp_path: Path):
+    source = _write_source(tmp_path, f"{tmp_path}/data/b.db")
+    target = tmp_path / "clone" / "config.toml"
+    code = main(
+        [
+            "--source", str(source), "--target", str(target),
+            "--log-dir", str(tmp_path),
+            "--db-path", "/Users/a/Documents/Obsidian/V/data/b.db",
+        ]
+    )
+    assert code == 1
     assert not target.exists()
