@@ -27,7 +27,7 @@
 
 </div>
 
----
+<img width="1409" height="1071" alt="Screenshot 2026-12-23 at 21 38 37" src="https://github.com/user-attachments/assets/55c7e4d7-4d24-4e6e-89e2-24be880ed068" />
 
 ## 💡 What it is
 
