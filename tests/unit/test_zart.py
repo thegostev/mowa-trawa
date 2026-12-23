@@ -1,4 +1,4 @@
-"""Tests for the hidden /chuj easter egg LLM job (no Telegram, no network)."""
+"""Tests for the hidden /zart easter egg LLM job (no Telegram, no network)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from babciobot.bot import chuj
+from babciobot.bot import zart
 from babciobot.llm import LLMClient
 from babciobot.llm.logging import LlmCallsLog
 
@@ -42,37 +42,37 @@ def _client(config: Any, replies: list[str]) -> tuple[LLMClient, _Completions, L
 
 def test_read_prompt_reads_the_committed_file() -> None:
     """The committed prompt asks for a Polish street-slang joke and Ukrainian translation."""
-    text = chuj.read_prompt()
+    text = zart.read_prompt()
     assert "street" in text.lower()
     assert "ukrainian" in text.lower()
 
 
 def test_read_prompt_rejects_missing_and_empty_files(tmp_path: Path) -> None:
     """A missing or blank prompt raises PromptError naming the problem."""
-    with pytest.raises(chuj.PromptError):
-        chuj.read_prompt(tmp_path / "missing.md")
+    with pytest.raises(zart.PromptError):
+        zart.read_prompt(tmp_path / "missing.md")
     empty = tmp_path / "empty.md"
     empty.write_text("  \n", encoding="utf-8")
-    with pytest.raises(chuj.PromptError):
-        chuj.read_prompt(empty)
+    with pytest.raises(zart.PromptError):
+        zart.read_prompt(empty)
 
 
-def test_tell_joke_returns_the_joke_and_logs_under_chuj(tmp_config: Any) -> None:
-    """The job sends the committed prompt and logs its ok attempt under job chuj."""
-    config = replace(tmp_config, models={"chuj": "fake-model"})
+def test_tell_joke_returns_the_joke_and_logs_under_zart(tmp_config: Any) -> None:
+    """The job sends the committed prompt and logs its ok attempt under job zart."""
+    config = replace(tmp_config, models={"zart": "fake-model"})
     payload = json.dumps({"polish": "Siema, co tam?", "ukrainian": "Привіт, як справи?"})
     client, completions, log = _client(config, [payload])
 
-    result = chuj.tell_joke(client)
+    result = zart.tell_joke(client)
 
-    assert result == chuj.Joke(polish="Siema, co tam?", ukrainian="Привіт, як справи?")
+    assert result == zart.Joke(polish="Siema, co tam?", ukrainian="Привіт, як справи?")
     model, messages = completions.calls[0]
     assert model == "fake-model"
     user_messages = [m["content"] for m in messages if m["role"] == "user"]
-    assert chuj.read_prompt() in user_messages[0]
+    assert zart.read_prompt() in user_messages[0]
     rows = log.recent(10)
     assert len(rows) == 1
-    assert rows[0]["job"] == "chuj"
+    assert rows[0]["job"] == "zart"
     assert rows[0]["status"] == "ok"
     client.close()
     log.close()
@@ -86,28 +86,28 @@ def test_tell_joke_returns_none_on_prompt_failure(
     path = tmp_path / name
     if name == "empty.md":
         path.write_text(" \n", encoding="utf-8")
-    config = replace(tmp_config, models={"chuj": "fake-model"})
+    config = replace(tmp_config, models={"zart": "fake-model"})
     client, completions, log = _client(config, [])
 
-    assert chuj.tell_joke(client, prompt_path=path) is None
+    assert zart.tell_joke(client, prompt_path=path) is None
 
     assert completions.calls == []
-    assert "chuj job skipped" in caplog.text
+    assert "zart job skipped" in caplog.text
     client.close()
     log.close()
 
 
 def test_tell_joke_returns_none_and_logs_every_failed_attempt(tmp_config: Any) -> None:
-    """Bad model output returns None; every retry attempt is logged under job chuj."""
-    config = replace(tmp_config, models={"chuj": "fake-model"})
+    """Bad model output returns None; every retry attempt is logged under job zart."""
+    config = replace(tmp_config, models={"zart": "fake-model"})
     client, completions, log = _client(config, ["not json", "still not json"])
 
-    assert chuj.tell_joke(client) is None
+    assert zart.tell_joke(client) is None
 
     assert len(completions.calls) == 2
     rows = log.recent(10)
     assert len(rows) == 2
-    assert all(row["job"] == "chuj" and row["status"] == "error" for row in rows)
+    assert all(row["job"] == "zart" and row["status"] == "error" for row in rows)
     client.close()
     log.close()
 
@@ -116,7 +116,7 @@ def test_tell_joke_returns_none_when_no_model_is_configured(tmp_config: Any) -> 
     """A missing model configuration is a model failure, not an exception."""
     client, completions, log = _client(tmp_config, [])
 
-    assert chuj.tell_joke(client) is None
+    assert zart.tell_joke(client) is None
 
     assert completions.calls == []
     client.close()
@@ -125,11 +125,11 @@ def test_tell_joke_returns_none_when_no_model_is_configured(tmp_config: Any) -> 
 
 def test_tell_joke_returns_none_on_blank_joke(tmp_config: Any) -> None:
     """An empty Polish or Ukrainian field is rejected at the JSON edge and returns None."""
-    config = replace(tmp_config, models={"chuj": "fake-model"})
+    config = replace(tmp_config, models={"zart": "fake-model"})
     blank = json.dumps({"polish": "   ", "ukrainian": "Привіт"})
     client, completions, log = _client(config, [blank, blank])
 
-    assert chuj.tell_joke(client) is None
+    assert zart.tell_joke(client) is None
 
     assert len(completions.calls) == 2
     assert all(row["status"] == "error" for row in log.recent(10))

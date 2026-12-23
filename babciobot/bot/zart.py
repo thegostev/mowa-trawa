@@ -1,7 +1,7 @@
-"""The hidden ``/chuj`` easter egg: one Polish street-slang joke with its translation.
+"""The hidden ``/zart`` easter egg: one Polish street-slang joke with its translation.
 
-No Telegram wiring here yet: this module owns the ``chuj`` LLM job and its committed
-prompt. Every model attempt is logged under job ``chuj`` in ``llm_calls``, and a prompt
+No Telegram wiring here yet: this module owns the ``zart`` LLM job and its committed
+prompt. Every model attempt is logged under job ``zart`` in ``llm_calls``, and a prompt
 or model failure returns ``None`` so the easter egg never breaks the bot.
 """
 
@@ -17,13 +17,13 @@ from pydantic import BaseModel, Field, StringConstraints
 LOG = logging.getLogger(__name__)
 
 #: The ``[models]`` job every joke request is logged under.
-JOB = "chuj"
-PROMPT_FILE = "chuj.md"
+JOB = "zart"
+PROMPT_FILE = "zart.md"
 PROMPT_PATH = Path(__file__).resolve().parents[2] / "prompts" / PROMPT_FILE
 
 
 class PromptError(Exception):
-    """The chuj prompt file is missing or empty."""
+    """The zart prompt file is missing or empty."""
 
 
 @dataclass(frozen=True)
@@ -38,14 +38,14 @@ JokeText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)
 
 
 class _JokeReply(BaseModel):
-    """JSON edge for the chuj LLM job."""
+    """JSON edge for the zart LLM job."""
 
     polish: JokeText = Field(description="The Polish street-slang joke.")
     ukrainian: JokeText = Field(description="Its natural Ukrainian translation.")
 
 
 def read_prompt(path: Path | None = None) -> str:
-    """Read the committed ``prompts/chuj.md``, stripped.
+    """Read the committed ``prompts/zart.md``, stripped.
 
     Args:
         path: Override the committed prompt (tests).
@@ -57,14 +57,14 @@ def read_prompt(path: Path | None = None) -> str:
     try:
         text = resolved.read_text(encoding="utf-8").strip()
     except OSError as exc:
-        raise PromptError(f"Chuj prompt not found at {resolved}: {exc}") from exc
+        raise PromptError(f"Zart prompt not found at {resolved}: {exc}") from exc
     if not text:
-        raise PromptError(f"Chuj prompt at {resolved} is empty.")
+        raise PromptError(f"Zart prompt at {resolved} is empty.")
     return text
 
 
 def tell_joke(client: Any, *, prompt_path: Path | None = None) -> Joke | None:
-    """Ask the ``chuj`` LLM job for one street-slang joke and its translation.
+    """Ask the ``zart`` LLM job for one street-slang joke and its translation.
 
     Returns None when the prompt cannot be read or the model call fails.
 
@@ -75,7 +75,7 @@ def tell_joke(client: Any, *, prompt_path: Path | None = None) -> Joke | None:
     try:
         prompt = read_prompt(prompt_path)
     except PromptError as exc:
-        LOG.warning("chuj job skipped: %s", exc)
+        LOG.warning("zart job skipped: %s", exc)
         return None
     try:
         reply = client.complete_json(
@@ -84,6 +84,6 @@ def tell_joke(client: Any, *, prompt_path: Path | None = None) -> Joke | None:
             _JokeReply,
         )
     except Exception as exc:  # noqa: BLE001 - the easter egg must never break the bot
-        LOG.warning("chuj job failed: %s: %s", type(exc).__name__, exc)
+        LOG.warning("zart job failed: %s: %s", type(exc).__name__, exc)
         return None
     return Joke(polish=reply.polish, ukrainian=reply.ukrainian)

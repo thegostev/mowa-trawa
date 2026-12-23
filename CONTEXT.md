@@ -135,7 +135,7 @@ its own prompt and response schema. Logged in `llm_calls`.
 Polish slash command, DM only, Latin letters only (Telegram
 does not allow `ł`, `ś`): `/dalej` next item, `/zglos <reason>` report that the bot's Polish was wrong (any
 time, in a talk or not; goes to the flagged set), `/koniec`
-close the open talk now, `/pomoc` list the commands. `/chuj` is a hidden easter egg - one
+close the open talk now, `/pomoc` list the commands. `/zart` is a hidden easter egg - one
 modern Polish street-slang joke plus its Ukrainian translation; not in `/pomoc`, not in
 Telegram's `/` menu, its own LLM job.
 
