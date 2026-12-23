@@ -439,6 +439,49 @@ def test_find_free_talk_returns_the_newest_free_talk(repo, learner_id):
     assert repo.find_free_talk(learner_id) == reopened
 
 
+def test_latest_material_talk_skips_free_talks(repo, learner_id):
+    old_material = _material(repo)
+    new_material = _material(repo)
+    old = repo.open_talk(
+        learner_id=learner_id,
+        material_id=old_material.id,
+        now_iso="2026-12-10T09:00:00+00:00",
+    )
+    repo.close_talk(old.id, now_iso="2026-12-10T09:10:00+00:00")
+    latest = repo.open_talk(
+        learner_id=learner_id,
+        material_id=new_material.id,
+        now_iso="2026-12-10T09:30:00+00:00",
+    )
+    repo.close_talk(latest.id, now_iso="2026-12-10T09:40:00+00:00")
+    repo.open_free_talk(learner_id=learner_id, now_iso="2026-12-10T10:00:00+00:00")
+
+    found = repo.latest_material_talk(learner_id)
+    assert found is not None and found.id == latest.id
+
+
+def test_latest_material_talk_uses_last_activity(repo, learner_id):
+    material = _material(repo)
+    first = repo.open_talk(
+        learner_id=learner_id, material_id=material.id, now_iso="2026-12-10T09:00:00+00:00"
+    )
+    repo.open_talk(
+        learner_id=learner_id, material_id=_material(repo).id, now_iso="2026-12-10T09:30:00+00:00"
+    )
+    repo.open_talk(
+        learner_id=learner_id, material_id=material.id, now_iso="2026-12-10T11:00:00+00:00"
+    )
+    repo.touch_talk(first.id, now_iso="2026-12-10T11:05:00+00:00")
+
+    found = repo.latest_material_talk(learner_id)
+    assert found is not None and found.id == first.id
+
+
+def test_latest_material_talk_returns_none_without_a_material_talk(repo, learner_id):
+    repo.open_free_talk(learner_id=learner_id, now_iso=utc_now_iso())
+    assert repo.latest_material_talk(learner_id) is None
+
+
 def test_elements_for_mode_in_group_filters_group_and_failed(repo):
     """Only this group's non-failed rows count; other groups and failed sends do not."""
 
