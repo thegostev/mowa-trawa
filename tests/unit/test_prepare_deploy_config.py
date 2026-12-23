@@ -6,7 +6,7 @@ import re
 import tomllib
 from pathlib import Path
 
-from scripts.prepare_deploy_config import main, set_logs_dir, synced_paths
+from scripts.prepare_deploy_config import main, set_db_path, set_logs_dir, synced_paths
 
 EXAMPLE = Path(__file__).resolve().parents[2] / "config.example.toml"
 
@@ -48,6 +48,26 @@ def test_does_not_touch_a_dir_key_in_another_table():
     data = tomllib.loads(set_logs_dir(text, "/tmp/x"))
     assert data["speech"]["dir"] == "keep"
     assert data["logs"]["dir"] == "/tmp/x"
+
+
+def test_replaces_only_the_db_path_line():
+    out = set_db_path(BASE, "/tmp/outside/babciobot.db")
+    data = tomllib.loads(out)
+    assert data["storage"]["db_path"] == "/tmp/outside/babciobot.db"
+    assert data["logs"] == {"dir": "logs", "level": "INFO"}
+    assert data["modes"]["flashcards"]["enabled"] is True
+
+
+def test_set_db_path_adds_storage_table_when_missing():
+    text = '[logs]\ndir = "logs"\n'
+    assert tomllib.loads(set_db_path(text, "/tmp/a.db"))["storage"] == {"db_path": "/tmp/a.db"}
+
+
+def test_set_db_path_inserts_key_when_storage_has_none():
+    text = '[storage]\n# comment\n[logs]\ndir = "logs"\n'
+    data = tomllib.loads(set_db_path(text, "/tmp/a.db"))
+    assert data["storage"]["db_path"] == "/tmp/a.db"
+    assert data["logs"]["dir"] == "logs"
 
 
 def test_synced_paths_flags_the_vault():

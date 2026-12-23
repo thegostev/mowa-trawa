@@ -29,9 +29,7 @@ from babciobot.config import ConfigError, load_config
 #: Path parts that mark a synced notes folder. The live bot must keep its files out of them.
 SYNCED_MARKERS = ("/Documents/Obsidian/", "iCloud~md~obsidian", "/Mobile Documents/")
 
-_LOGS_HEADER = re.compile(r"^\[logs\]\s*$", re.MULTILINE)
 _NEXT_HEADER = re.compile(r"^\[", re.MULTILINE)
-_DIR_LINE = re.compile(r"^dir\s*=.*$", re.MULTILINE)
 
 
 def _say(message: str) -> None:
@@ -39,26 +37,30 @@ def _say(message: str) -> None:
     print(f"{datetime.now():%H:%M:%S} prepare_deploy_config: {message}")
 
 
-def set_logs_dir(text: str, log_dir: str) -> str:
-    """Return ``text`` with ``[logs] dir`` set to ``log_dir``, adding the table if missing.
-
-    Args:
-        text: The TOML source of config.toml.
-        log_dir: The directory to write, e.g. ``~/Library/Logs/babciobot``.
-
-    Returns:
-        The new TOML source. Every other line is kept byte for byte.
-    """
-    line = f'dir = "{log_dir}"'
-    header = _LOGS_HEADER.search(text)
-    if header is None:
-        return text.rstrip("\n") + f"\n\n[logs]\n{line}\n"
-    body_start = header.end()
+def _set_key(text: str, table: str, key: str, value: str) -> str:
+    """Return ``text`` with ``[table] key = "value"`` set, adding the table if missing."""
+    line = f'{key} = "{value}"'
+    header = re.compile(rf"^\[{re.escape(table)}\]\s*$", re.MULTILINE)
+    key_line = re.compile(rf"^{re.escape(key)}\s*=.*$", re.MULTILINE)
+    match = header.search(text)
+    if match is None:
+        return text.rstrip("\n") + f"\n\n[{table}]\n{line}\n"
+    body_start = match.end()
     following = _NEXT_HEADER.search(text, body_start + 1)
     body_end = following.start() if following else len(text)
     body = text[body_start:body_end]
-    body = _DIR_LINE.sub(line, body, count=1) if _DIR_LINE.search(body) else f"\n{line}" + body
+    body = key_line.sub(line, body, count=1) if key_line.search(body) else f"\n{line}" + body
     return text[:body_start] + body + text[body_end:]
+
+
+def set_logs_dir(text: str, log_dir: str) -> str:
+    """Return ``text`` with ``[logs] dir`` set to ``log_dir``, adding the table if missing."""
+    return _set_key(text, "logs", "dir", log_dir)
+
+
+def set_db_path(text: str, db_path: str) -> str:
+    """Return ``text`` with ``[storage] db_path`` set to ``db_path``, adding the table if missing."""
+    return _set_key(text, "storage", "db_path", db_path)
 
 
 def synced_paths(paths: dict[str, Path]) -> list[str]:
