@@ -91,3 +91,58 @@ def recent_turns(
         Turn(role=_ROLE_BY_DIRECTION[row["direction"]], text=row["text"])
         for row in reversed(rows)
     )
+
+
+def talk_id_for_message(
+    conn: sqlite3.Connection, chat_id: int, telegram_message_id: int
+) -> int | None:
+    """Return the talk a stored message belongs to, or None.
+
+    Matches on ``(chat_id, telegram_message_id)``, so the same Telegram id in another
+    chat never resolves here. None means the id is unknown or the row has no talk (a
+    group post or announcement).
+    """
+    row = conn.execute(
+        "SELECT talk_id FROM messages WHERE chat_id = ? AND telegram_message_id = ?",
+        (chat_id, telegram_message_id),
+    ).fetchone()
+    if row is None or row["talk_id"] is None:
+        return None
+    return int(row["talk_id"])
+
+
+def set_telegram_message_id(
+    conn: sqlite3.Connection, message_row_id: int, telegram_message_id: int
+) -> None:
+    """Fill in Telegram's id on an already-stored outgoing message row.
+
+    Outgoing rows are stored before the Telegram send (to have the row id), so the id
+    arrives afterwards. Incoming rows carry the id at insert time and are refused here.
+
+    Args:
+        conn: An open connection from :func:`babciobot.db.schema.connect`.
+        message_row_id: ``messages.id`` of the stored outgoing row.
+        telegram_message_id: Telegram's id for the message that was sent.
+
+    Raises:
+        KeyError: if no message row has that id.
+        ValueError: if the row is an incoming message, not an outgoing one.
+        sqlite3.IntegrityError: if this chat already has a row with that Telegram id.
+    """
+    row = conn.execute(
+        "SELECT direction FROM messages WHERE id = ?", (message_row_id,)
+    ).fetchone()
+    if row is None:
+        raise KeyError(
+            f"Cannot set telegram_message_id on unknown messages.id={message_row_id}."
+        )
+    if row["direction"] != "out":
+        raise ValueError(
+            f"messages.id={message_row_id} is an incoming row; only an outgoing row "
+            "gets its telegram_message_id filled in."
+        )
+    with conn:
+        conn.execute(
+            "UPDATE messages SET telegram_message_id = ? WHERE id = ?",
+            (telegram_message_id, message_row_id),
+        )
