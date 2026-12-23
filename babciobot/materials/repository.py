@@ -7,7 +7,8 @@ knows about Telegram, LLMs or modes: it stores opaque JSON and timestamps.
 The talk writes are idempotent in the ways the bot needs them to be. ``open_talk`` reuses
 the newest talk for the same learner/material pair, closed or open, so a Work button tap
 brings its history back, and it leaves the learner with at most one open talk (ADR 0003);
-``touch_talk`` only moves an open talk; ``close_talk`` only closes one that is still open.
+``open_free_talk`` does the same for a talk with no material (free chat). ``touch_talk``
+only moves an open talk; ``close_talk`` only closes one that is still open.
 """
 
 from __future__ import annotations
@@ -263,6 +264,46 @@ class MaterialsRepository:
         assert stored is not None  # the insert above just wrote it
         return stored
 
+    def open_free_talk(self, *, learner_id: int, now_iso: str) -> Talk:
+        """Open or reopen the learner's free chat (a talk with no material).
+
+        At most one talk is open per learner (ADR 0003): the newest free talk is reused,
+        closed or open, so its history survives, and any other open talk is closed.
+        Opening it again only bumps ``last_active_at``.
+
+        Args:
+            learner_id: ``learners.id``.
+            now_iso: ISO8601 UTC value for both timestamps of a new talk.
+
+        Raises:
+            sqlite3.IntegrityError: if the learner does not exist.
+        """
+        existing = self.find_free_talk(learner_id)
+        if existing is not None:
+            with self._conn:
+                self._close_other_open_talks(
+                    learner_id, keep_talk_id=existing.id, now_iso=now_iso
+                )
+                self._conn.execute(
+                    "UPDATE talks SET closed_at = NULL, last_active_at = ? WHERE id = ?",
+                    (now_iso, existing.id),
+                )
+            reopened = self.get_talk(existing.id)
+            assert reopened is not None  # updated above
+            return reopened
+
+        with self._conn:
+            self._close_other_open_talks(learner_id, keep_talk_id=None, now_iso=now_iso)
+            cur = self._conn.execute(
+                "INSERT INTO talks (learner_id, material_id, started_at, last_active_at) "
+                "VALUES (?, NULL, ?, ?)",
+                (learner_id, now_iso, now_iso),
+            )
+        talk_id = int(cur.lastrowid or 0)
+        stored = self.get_talk(talk_id)
+        assert stored is not None  # the insert above just wrote it
+        return stored
+
     def _close_other_open_talks(
         self, learner_id: int, *, keep_talk_id: int | None, now_iso: str
     ) -> None:
@@ -290,10 +331,30 @@ class MaterialsRepository:
         ).fetchone()
         return Talk.from_row(row) if row is not None else None
 
+    def find_free_talk(self, learner_id: int) -> Talk | None:
+        """Return the newest free talk (no material) for a learner, closed or open."""
+        row = self._conn.execute(
+            f"SELECT {_TALK_COLUMNS} FROM talks "
+            "WHERE learner_id = ? AND material_id IS NULL "
+            "ORDER BY started_at DESC, id DESC LIMIT 1",
+            (learner_id,),
+        ).fetchone()
+        return Talk.from_row(row) if row is not None else None
+
     def latest_talk(self, learner_id: int) -> Talk | None:
         """Return a learner's most recently active talk, or None."""
         row = self._conn.execute(
             f"SELECT {_TALK_COLUMNS} FROM talks WHERE learner_id = ? "
+            "ORDER BY last_active_at DESC, id DESC LIMIT 1",
+            (learner_id,),
+        ).fetchone()
+        return Talk.from_row(row) if row is not None else None
+
+    def latest_material_talk(self, learner_id: int) -> Talk | None:
+        """Return a learner's most recently active talk about a material, or None."""
+        row = self._conn.execute(
+            f"SELECT {_TALK_COLUMNS} FROM talks "
+            "WHERE learner_id = ? AND material_id IS NOT NULL "
             "ORDER BY last_active_at DESC, id DESC LIMIT 1",
             (learner_id,),
         ).fetchone()
