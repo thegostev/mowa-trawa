@@ -72,15 +72,16 @@ class Material:
 
 @dataclass(frozen=True)
 class Talk:
-    """One learner talking about one training material in a private chat.
+    """One learner talking about one training material, or a free chat, in a private chat.
 
-    A talk is the unit that owns turns (``messages.talk_id``). It has no state machine:
-    ``closed_at`` is enough to tell an active conversation from one the learner finished.
+    ``material_id`` is None for a free chat (ADR 0003). A talk is the unit that owns turns
+    (``messages.talk_id``). It has no state machine: ``closed_at`` is enough to tell an
+    active conversation from one the learner finished.
     """
 
     id: int
     learner_id: int
-    material_id: int
+    material_id: int | None
     started_at: str
     last_active_at: str
     closed_at: str | None
@@ -88,10 +89,11 @@ class Talk:
     @classmethod
     def from_row(cls, row: sqlite3.Row) -> Talk:
         """Build a talk from a ``SELECT`` row over the ``talks`` table."""
+        raw_material_id = row["material_id"]
         return cls(
             id=int(row["id"]),
             learner_id=int(row["learner_id"]),
-            material_id=int(row["material_id"]),
+            material_id=int(raw_material_id) if raw_material_id is not None else None,
             started_at=row["started_at"],
             last_active_at=row["last_active_at"],
             closed_at=row["closed_at"],

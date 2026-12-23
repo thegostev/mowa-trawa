@@ -166,6 +166,37 @@ async def test_zglos_in_the_group_points_to_the_dm_and_stores_nothing(
     assert update.effective_message.replies and "priv" in update.effective_message.replies[0]
 
 
+def test_record_error_report_allows_an_open_free_talk(configured_config: Any) -> None:
+    """A free chat has no material; the report keeps the talk id and a NULL material."""
+    conn = connect(init_db(configured_config.storage.db_path))
+    try:
+        now = "2026-12-11T09:00:00+00:00"
+        learner_id = int(
+            conn.execute(
+                "INSERT INTO learners (slug, display_name, created_at, updated_at) "
+                "VALUES ('ania', 'Ania', ?, ?)",
+                (now, now),
+            ).lastrowid
+        )
+        talk_id = int(
+            conn.execute(
+                "INSERT INTO talks (learner_id, material_id, started_at, last_active_at) "
+                "VALUES (?, NULL, ?, ?)",
+                (learner_id, now, now),
+            ).lastrowid
+        )
+        conn.commit()
+
+        report = record_error_report(
+            conn, learner_slug="ania", reason="złe słowo", now_iso=now
+        )
+
+        assert report.talk_id == talk_id
+        assert report.material_id is None
+    finally:
+        conn.close()
+
+
 def test_record_error_report_bumps_the_open_talk_activity(configured_config: Any) -> None:
     """The repository picks the newest open talk and ignores closed ones."""
     conn = connect(init_db(configured_config.storage.db_path))
