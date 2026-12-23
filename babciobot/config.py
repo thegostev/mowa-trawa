@@ -45,6 +45,9 @@ DEFAULT_COACH_LANGUAGE = "uk"
 # Weekday tokens a ``weekly`` schedule accepts, in calendar order (Monday first).
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
+#: Default SQLite path: next to .env, outside the repo and any synced vault (LAG-1453).
+DEFAULT_DB_PATH = Path("~/Projects/babciobot/babciobot.db")
+
 
 def _as_int(value: object) -> int:
     """Coerce a TOML scalar to int; TypeError/ValueError when it is not numeric."""
@@ -79,9 +82,9 @@ class SecretsConfig:
 
 @dataclass(frozen=True)
 class StorageConfig:
-    """Where the SQLite ``llm_calls`` log lives."""
+    """Where the SQLite database lives (outside the synced vault and repo)."""
 
-    db_path: Path  # absolute; "~" expanded, relative paths resolved against the repo root
+    db_path: Path = DEFAULT_DB_PATH  # "~" expanded; relative paths resolve against the repo root
 
 
 @dataclass(frozen=True)
@@ -1010,9 +1013,7 @@ def load_config(
     secrets = SecretsConfig(env_path=Path(str(secrets_raw.get("env_path", ""))).expanduser())
 
     storage_raw = raw.get("storage", {})
-    db_path = Path(
-        str(storage_raw.get("db_path", "~/Projects/babciobot/data/babciobot.db"))
-    ).expanduser()
+    db_path = Path(str(storage_raw.get("db_path", DEFAULT_DB_PATH))).expanduser()
     if not db_path.is_absolute():
         db_path = repo_root / db_path
     storage = StorageConfig(db_path=db_path)
