@@ -30,7 +30,7 @@ from babciobot.db.migrations import missing_steps, steps_between
 # Bumped only when the DDL below changes in a way an existing database cannot satisfy by
 # re-running ``init_db``. Stamped into ``PRAGMA user_version``. Every bump needs a step in
 # ``babciobot/db/migrations.py``; see ``docs/core-schema.md``.
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 
 class SchemaError(Exception):
@@ -92,16 +92,17 @@ CREATE TABLE IF NOT EXISTS materials (
 """
 
 # --- talks ------------------------------------------------------------------------
-# One learner talking about one training material in a private chat. A talk replaces the
-# old "session" row: it has a start, a last activity, and an optional close, and nothing
-# about the learner's schedule. The partial unique index keeps the Work button harmless:
-# a learner/material pair cannot have two open talks, and ``open_talk`` reopens the closed
-# one instead of adding a row, so its history survives (ADR 0003).
+# One learner talking about one training material, or a free chat when ``material_id`` is
+# NULL (ADR 0003), in a private chat. A talk replaces the old "session" row: it has a
+# start, a last activity, and an optional close, and nothing about the learner's schedule.
+# The partial unique indexes keep the Work button harmless: a learner/material pair cannot
+# have two open talks, a learner cannot have two open free chats, and ``open_talk`` /
+# ``open_free_talk`` reopen a closed talk instead of adding a row, so its history survives.
 CREATE_TALKS_SQL = """
 CREATE TABLE IF NOT EXISTS talks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     learner_id INTEGER NOT NULL REFERENCES learners(id) ON DELETE CASCADE,
-    material_id INTEGER NOT NULL REFERENCES materials(id) ON DELETE CASCADE,
+    material_id INTEGER REFERENCES materials(id) ON DELETE CASCADE,
     started_at TEXT NOT NULL,
     last_active_at TEXT NOT NULL,
     closed_at TEXT
@@ -223,13 +224,15 @@ TABLES: tuple[Table, ...] = (
         indexes=(
             "CREATE UNIQUE INDEX IF NOT EXISTS ux_talks_open "
             "ON talks(learner_id, material_id) WHERE closed_at IS NULL;",
+            "CREATE UNIQUE INDEX IF NOT EXISTS ux_talks_open_free "
+            "ON talks(learner_id) WHERE closed_at IS NULL AND material_id IS NULL;",
             "CREATE INDEX IF NOT EXISTS ix_talks_learner_activity "
             "ON talks(learner_id, last_active_at DESC);",
         ),
         why=(
-            "One learner talking about one training material in a DM. The partial unique "
-            "index keeps a double Work button tap harmless; open_talk reopens a closed "
-            "talk instead of adding a row."
+            "One learner talking about one training material (or a free chat with no "
+            "material) in a DM. The partial unique indexes keep a double Work button tap "
+            "harmless and allow one open free chat per learner."
         ),
     ),
     Table(
@@ -387,6 +390,11 @@ def init_db(path: str | Path) -> Path:
                     f"recreated, or add the missing step."
                 )
         migration = steps_between(found, SCHEMA_VERSION) if found > 0 else []
+        # A table rebuild needs foreign keys off: with them on, DROP TABLE runs
+        # ON DELETE SET NULL on every child row that points at it. The pragma is a no-op
+        # inside a transaction, so it must run before BEGIN.
+        if migration:
+            conn.execute("PRAGMA foreign_keys = OFF;")
         # One transaction covering any migration steps, the DDL *and* the version stamp, so
         # a kill in between cannot leave a fully-created database stamped version 0 — which
         # the guard above would read as "unstamped, complete it" — nor a half-migrated file.
@@ -412,6 +420,8 @@ def init_db(path: str | Path) -> Path:
             conn.rollback()
             raise
         conn.commit()
+        if migration:
+            conn.execute("PRAGMA foreign_keys = ON;")
     finally:
         conn.close()
     return db_path
