@@ -9,6 +9,7 @@ first — the failure ``CREATE TABLE IF NOT EXISTS`` hides by design.
 from __future__ import annotations
 
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -28,6 +29,7 @@ CORE_TABLES = {
     "config",
 }
 PEDAGOGY_TABLES = {"cards", "card_reviews", "decks", "reviews", "leitner_boxes"}
+V3_SNAPSHOT = Path(__file__).parent / "fixtures" / "schema_v3.sql"
 
 
 def _table_names(conn: sqlite3.Connection) -> set[str]:
@@ -158,6 +160,54 @@ def _make_v4_database(path) -> None:
         conn.execute("ALTER TABLE materials DROP COLUMN group_slug;")
         conn.execute("PRAGMA user_version = 4;")
         conn.commit()
+
+
+def _make_v6_database(path) -> None:
+    """A database exactly as schema v6 left it: talks still require a material."""
+    with connect(path) as conn:
+        conn.executescript(V3_SNAPSHOT.read_text(encoding="utf-8"))
+        for version in range(3, 6):
+            for sql in MIGRATIONS[version]:
+                conn.execute(sql)
+        conn.execute("PRAGMA user_version = 6;")
+        conn.commit()
+
+
+def test_migrates_v6_database_and_keeps_talk_links(tmp_path):
+    """Rebuilding talks for a nullable material_id keeps rows and child links intact."""
+    db = tmp_path / "bot.db"
+    _make_v6_database(db)
+    now = utc_now_iso()
+    with connect(db) as conn:
+        learner_id = _new_learner(conn)
+        material_id = _new_material(conn)
+        cur = conn.execute(
+            "INSERT INTO talks (learner_id, material_id, started_at, last_active_at) "
+            "VALUES (?, ?, ?, ?)",
+            (learner_id, material_id, now, now),
+        )
+        talk_id = int(cur.lastrowid)
+        conn.execute(
+            "INSERT INTO messages (created_at, learner_id, talk_id, chat_id, direction, text) "
+            "VALUES (?, ?, ?, 4242, 'in', 'czesc')",
+            (now, learner_id, talk_id),
+        )
+        conn.execute(
+            "INSERT INTO error_reports (learner_slug, talk_id, material_id, reason, created_at) "
+            "VALUES ('ania', ?, ?, 'zle', ?)",
+            (talk_id, material_id, now),
+        )
+        conn.commit()
+
+    init_db(db)
+
+    with connect(db) as conn:
+        assert schema_version(conn) == SCHEMA_VERSION
+        talk = conn.execute("SELECT id, material_id FROM talks").fetchone()
+        assert (talk["id"], talk["material_id"]) == (talk_id, material_id)
+        assert conn.execute("SELECT talk_id FROM messages").fetchone()["talk_id"] == talk_id
+        assert conn.execute("SELECT talk_id FROM error_reports").fetchone()["talk_id"] == talk_id
+        assert conn.execute("PRAGMA foreign_keys;").fetchone()[0] == 1
 
 
 def test_every_version_bump_has_a_migration_step():
@@ -429,6 +479,32 @@ def test_one_open_talk_per_learner_and_material(tmp_path):
                 "VALUES (?, ?, ?, ?)",
                 (learner_id, material_id, now, now),
             )
+
+
+def test_talks_may_have_no_material(tmp_path):
+    """A free chat is a talk with material_id NULL; only one may be open per learner."""
+    db = tmp_path / "bot.db"
+    init_db(db)
+    now = utc_now_iso()
+    with connect(db) as conn:
+        learner_id = _new_learner(conn)
+        conn.execute(
+            "INSERT INTO talks (learner_id, material_id, started_at, last_active_at) "
+            "VALUES (?, NULL, ?, ?)",
+            (learner_id, now, now),
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO talks (learner_id, material_id, started_at, last_active_at) "
+                "VALUES (?, NULL, ?, ?)",
+                (learner_id, now, now),
+            )
+        conn.execute(
+            "INSERT INTO talks "
+            "(learner_id, material_id, started_at, last_active_at, closed_at) "
+            "VALUES (?, NULL, ?, ?, ?)",
+            (learner_id, now, now, now),
+        )
 
 
 def test_a_closed_talk_does_not_block_a_new_one(tmp_path):
