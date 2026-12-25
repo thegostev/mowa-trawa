@@ -2,9 +2,13 @@
 
 The heartbeat proves the machinery still works by reporting real rows, not a canned
 "alive" string: how many materials the group saw in the last seven days, when it saw the
-last one, and each learner's daily streak. Everything is read-only and every timestamp is
-rendered in UTC, named in the text, so a human comparing it with the log is never guessing
-a timezone.
+last one, each learner's daily streak, and when the long-running bot was last seen.
+Everything is read-only and every timestamp is rendered in UTC, named in the text, so a
+human comparing it with the log is never guessing a timezone.
+
+The last-seen stamp (LAG-1458) comes from the runtime ``config`` table, written by the
+bot's own loop. Older than ``[modes.heartbeat] stale_minutes`` the report says so plainly
+instead of claiming the bot is alive; with no stamp at all it says that instead.
 
 Streaks (LAG-1209) come from ``streak_days`` through :mod:`babciobot.streaks`: one number
 per learner in ``config.toml``, computed at the report's instant. A learner who has not
@@ -141,12 +145,32 @@ def render_report(snapshot: HeartbeatSnapshot) -> str:
     """Render the snapshot as the short Polish/Ukrainian-friendly group message."""
     now = snapshot.now.astimezone(UTC)
     lines = [
-        f"Heartbeat {_stamp(now)} — Żyję / Я живий (bot alive).",
+        f"Heartbeat {_stamp(now)}.",
+        _last_seen_line(snapshot, now),
         f"Materials posted in the last 7 days: {snapshot.posted_last_7_days}.",
         _last_line(snapshot, now),
         *_streak_lines(snapshot.streaks),
     ]
     return "\n".join(lines)
+
+
+def _last_seen_line(snapshot: HeartbeatSnapshot, now: datetime) -> str:
+    """Return the "bot last seen" line: alive when fresh, a warning when stale or absent."""
+    if snapshot.last_seen_at is None:
+        return (
+            "Bot last seen: never recorded — "
+            "cannot confirm the bot is running."
+        )
+    seen = snapshot.last_seen_at.astimezone(UTC)
+    age = now - seen
+    stamp = f"{_stamp(seen)} ({_format_age(age)} ago)"
+    if age > snapshot.stale_after:
+        minutes = max(int(snapshot.stale_after.total_seconds() // 60), 0)
+        return (
+            f"Bot last seen: {stamp} — STALE: the bot has not been seen since "
+            f"{_stamp(seen)}, older than {minutes}m; the bot may be down."
+        )
+    return f"Bot last seen: {stamp} — Żyję / Я живий (bot alive)."
 
 
 def _streak_lines(streaks: tuple[LearnerStreak, ...]) -> list[str]:

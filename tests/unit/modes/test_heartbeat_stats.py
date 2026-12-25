@@ -143,3 +143,43 @@ def test_read_snapshot_takes_the_stale_threshold_from_config(tmp_config: Config)
     init_db(config.storage.db_path)
 
     assert read_snapshot(config, FROZEN_NOW).stale_after == timedelta(minutes=5)
+
+
+# --- the bot's last-seen line (LAG-1458) --------------------------------------------
+
+
+def test_report_shows_a_fresh_last_seen_and_says_alive() -> None:
+    """A stamp from a few minutes ago is the proof the process is alive."""
+    text = render_report(_snapshot(last_seen_at=FROZEN_NOW - timedelta(minutes=5)))
+    assert "Bot last seen: 2026-12-10 08:55 UTC (5m ago)" in text
+    assert "bot alive" in text
+
+
+def test_report_warns_plainly_when_last_seen_is_stale() -> None:
+    """An ancient stamp replaces the "alive" claim with a plain warning."""
+    text = render_report(_snapshot(last_seen_at=FROZEN_NOW - timedelta(hours=2)))
+    assert "Bot last seen: 2026-12-10 07:00 UTC (2h ago)" in text
+    assert "STALE" in text
+    assert "has not been seen since" in text
+    assert "older than 30m" in text
+    assert "bot alive" not in text
+
+
+def test_report_says_never_when_no_last_seen_exists() -> None:
+    """No stamp yet is its own case, never a false "bot alive"."""
+    text = render_report(_snapshot(last_seen_at=None))
+    assert "Bot last seen: never recorded" in text
+    assert "cannot confirm the bot is running" in text
+    assert "bot alive" not in text
+
+
+def test_report_uses_the_configured_stale_threshold() -> None:
+    """The threshold is a config knob, not a constant in the text."""
+    text = render_report(
+        _snapshot(
+            last_seen_at=FROZEN_NOW - timedelta(minutes=10),
+            stale_after=timedelta(minutes=5),
+        )
+    )
+    assert "STALE" in text
+    assert "older than 5m" in text
