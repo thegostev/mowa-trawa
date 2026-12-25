@@ -1,8 +1,12 @@
 # Training plugin idea bank
 
 Each idea names the telc task format it targets (see `../prd/telc-areas.md`). Size rule:
-one item 2-10 min on a phone. Status: live / MVP / next / idea (state 2026-12-12). Older input: the 2026-08 idea
+one item 2-10 min on a phone. Status: live / MVP / next / idea (state 2026-12-24). Older input: the 2026-08 idea
 championship, archived in the vault (`5- Arkiv/MowaTrawa/ideas/Idea bank.md`), writing-heavy and built for the state exam.
+
+To add an idea: put it in the section for its task format, ranked as in `../prd/telc-areas.md`,
+with its status and one line on how it works. An idea that serves every format goes under
+Cross-cutting. Judge it first by "which task format, how many points" (PRD 0001).
 
 ## Oral 2 - presentation (rank 1)
 
@@ -66,6 +70,6 @@ championship, archived in the vault (`5- Arkiv/MowaTrawa/ideas/Idea bank.md`), w
 
 | Idea | Status | How it works |
 | --- | --- | --- |
-| Heartbeat | live | Weekly liveness; streak not stored yet (LAG-1209) |
+| Heartbeat | live | Weekly liveness + streak post |
 | Diagnostic mock | idea | One short run per task format; gives the weakness half of the area ranking |
 | Error ledger | idea | Learner errors from talks become new flashcards (separate from the flagged set) |
