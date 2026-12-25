@@ -6,10 +6,17 @@ user/assistant messages in the order the coach needs them: oldest first.
 
 from __future__ import annotations
 
+import sqlite3
+
 import pytest
 
 from babciobot.db import connect, init_db, utc_now_iso
-from babciobot.db.messages import recent_turns, record_message
+from babciobot.db.messages import (
+    recent_turns,
+    record_message,
+    set_telegram_message_id,
+    talk_id_for_message,
+)
 from babciobot.materials import MaterialsRepository
 
 
@@ -122,3 +129,113 @@ def test_recent_turns_skips_empty_text(conn):
 
 def test_recent_turns_for_an_unknown_talk_is_empty(conn):
     assert recent_turns(conn, 999) == ()
+
+
+def test_talk_id_for_message_returns_the_talk_of_a_bot_message(conn):
+    talk_id, learner_id = _talk(conn)
+    record_message(
+        conn,
+        chat_id=111111,
+        direction="out",
+        text="Świetnie!",
+        talk_id=talk_id,
+        learner_id=learner_id,
+        telegram_message_id=501,
+    )
+
+    assert talk_id_for_message(conn, 111111, 501) == talk_id
+
+
+def test_talk_id_for_message_is_none_for_an_unknown_message(conn):
+    assert talk_id_for_message(conn, 111111, 999) is None
+
+
+def test_talk_id_for_message_is_none_when_the_row_has_no_talk(conn):
+    record_message(
+        conn,
+        chat_id=111111,
+        direction="out",
+        text="Ogłoszenie",
+        telegram_message_id=502,
+    )
+
+    assert talk_id_for_message(conn, 111111, 502) is None
+
+
+def test_talk_id_for_message_scopes_by_chat_id(conn):
+    talk_id, learner_id = _talk(conn)
+    record_message(
+        conn,
+        chat_id=111111,
+        direction="out",
+        text="Świetnie!",
+        talk_id=talk_id,
+        learner_id=learner_id,
+        telegram_message_id=503,
+    )
+
+    assert talk_id_for_message(conn, 222222, 503) is None
+
+
+def test_set_telegram_message_id_fills_in_the_id_of_an_outgoing_row(conn):
+    talk_id, learner_id = _talk(conn)
+    row_id = record_message(
+        conn,
+        chat_id=111111,
+        direction="out",
+        text="Świetnie!",
+        talk_id=talk_id,
+        learner_id=learner_id,
+    )
+
+    set_telegram_message_id(conn, row_id, 504)
+
+    row = conn.execute(
+        "SELECT telegram_message_id FROM messages WHERE id = ?", (row_id,)
+    ).fetchone()
+    assert row["telegram_message_id"] == 504
+    assert talk_id_for_message(conn, 111111, 504) == talk_id
+
+
+def test_set_telegram_message_id_raises_key_error_for_an_unknown_row(conn):
+    with pytest.raises(KeyError):
+        set_telegram_message_id(conn, 999, 505)
+
+
+def test_set_telegram_message_id_refuses_an_incoming_row(conn):
+    talk_id, learner_id = _talk(conn)
+    row_id = record_message(
+        conn,
+        chat_id=111111,
+        direction="in",
+        text="Dzień dobry",
+        talk_id=talk_id,
+        learner_id=learner_id,
+    )
+
+    with pytest.raises(ValueError):
+        set_telegram_message_id(conn, row_id, 506)
+
+
+def test_set_telegram_message_id_rejects_a_duplicate_telegram_id(conn):
+    talk_id, learner_id = _talk(conn)
+    record_message(
+        conn,
+        chat_id=111111,
+        direction="out",
+        text="pierwsza",
+        talk_id=talk_id,
+        learner_id=learner_id,
+        telegram_message_id=507,
+    )
+    row_id = record_message(
+        conn,
+        chat_id=111111,
+        direction="out",
+        text="druga",
+        talk_id=talk_id,
+        learner_id=learner_id,
+    )
+
+    with pytest.raises(sqlite3.IntegrityError):
+        set_telegram_message_id(conn, row_id, 507)
