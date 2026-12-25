@@ -368,6 +368,99 @@ def test_reopening_an_old_material_closes_the_current_talk(repo, learner_id):
     assert repo.get_talk(current.id).closed_at == "2026-12-10T11:00:00+00:00"
 
 
+def test_reopen_talk_clears_closed_at_and_bumps_last_active(repo, learner_id):
+    """Reopening by id brings a closed talk back with a fresh activity time."""
+    talk = repo.open_talk(
+        learner_id=learner_id,
+        material_id=_material(repo).id,
+        now_iso="2026-12-10T09:00:00+00:00",
+    )
+    repo.close_talk(talk.id, now_iso="2026-12-10T10:00:00+00:00")
+
+    assert (
+        repo.reopen_talk(
+            talk.id, learner_id=learner_id, now_iso="2026-12-10T11:00:00+00:00"
+        )
+        is True
+    )
+
+    reopened = repo.get_talk(talk.id)
+    assert reopened is not None
+    assert reopened.closed_at is None
+    assert reopened.started_at == talk.started_at
+    assert reopened.last_active_at == "2026-12-10T11:00:00+00:00"
+
+
+def test_reopen_talk_closes_the_learners_other_open_talk(repo, learner_id):
+    """Reopening by id keeps ADR 0003's one-open-talk invariant without open_talk."""
+    old_material = _material(repo)
+    new_material = _material(repo)
+    old = repo.open_talk(
+        learner_id=learner_id,
+        material_id=old_material.id,
+        now_iso="2026-12-10T09:00:00+00:00",
+    )
+    repo.close_talk(old.id, now_iso="2026-12-10T09:10:00+00:00")
+    current = repo.open_talk(
+        learner_id=learner_id,
+        material_id=new_material.id,
+        now_iso="2026-12-10T10:00:00+00:00",
+    )
+
+    assert (
+        repo.reopen_talk(
+            old.id, learner_id=learner_id, now_iso="2026-12-10T11:00:00+00:00"
+        )
+        is True
+    )
+
+    reopened = repo.get_talk(old.id)
+    assert reopened is not None and reopened.closed_at is None
+    assert reopened.last_active_at == "2026-12-10T11:00:00+00:00"
+    closed = repo.get_talk(current.id)
+    assert closed is not None and closed.closed_at == "2026-12-10T11:00:00+00:00"
+
+
+def test_reopen_talk_closes_the_learners_open_free_talk(repo, learner_id):
+    """A free chat is also a talk: reopening a material talk closes it too."""
+    talk = repo.open_talk(
+        learner_id=learner_id,
+        material_id=_material(repo).id,
+        now_iso="2026-12-10T09:00:00+00:00",
+    )
+    repo.close_talk(talk.id, now_iso="2026-12-10T09:10:00+00:00")
+    free = repo.open_free_talk(learner_id=learner_id, now_iso="2026-12-10T10:00:00+00:00")
+
+    assert (
+        repo.reopen_talk(
+            talk.id, learner_id=learner_id, now_iso="2026-12-10T11:00:00+00:00"
+        )
+        is True
+    )
+
+    closed = repo.get_talk(free.id)
+    assert closed is not None and closed.closed_at == "2026-12-10T11:00:00+00:00"
+
+
+def test_reopen_talk_on_an_open_talk_just_bumps_last_active(repo, learner_id):
+    talk = repo.open_talk(
+        learner_id=learner_id,
+        material_id=_material(repo).id,
+        now_iso="2026-12-10T09:00:00+00:00",
+    )
+
+    assert (
+        repo.reopen_talk(
+            talk.id, learner_id=learner_id, now_iso="2026-12-10T09:30:00+00:00"
+        )
+        is True
+    )
+
+    reopened = repo.get_talk(talk.id)
+    assert reopened is not None and reopened.closed_at is None
+    assert reopened.last_active_at == "2026-12-10T09:30:00+00:00"
+
+
 def test_open_free_talk_creates_a_talk_without_material(repo, learner_id):
     talk = repo.open_free_talk(learner_id=learner_id, now_iso="2026-12-10T09:00:00+00:00")
     assert isinstance(talk, Talk)
