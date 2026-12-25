@@ -461,6 +461,73 @@ def test_reopen_talk_on_an_open_talk_just_bumps_last_active(repo, learner_id):
     assert reopened.last_active_at == "2026-12-10T09:30:00+00:00"
 
 
+def test_reopen_talk_rejects_another_learners_talk(repo, conn, learner_id):
+    """A talk belongs to one learner; reopening someone else's changes nothing."""
+    with conn:
+        other_id = _new_learner(conn, slug="piotr")
+    talk = repo.open_talk(
+        learner_id=other_id,
+        material_id=_material(repo).id,
+        now_iso="2026-12-10T09:00:00+00:00",
+    )
+    repo.close_talk(talk.id, now_iso="2026-12-10T10:00:00+00:00")
+    mine = repo.open_talk(
+        learner_id=learner_id,
+        material_id=_material(repo).id,
+        now_iso="2026-12-10T10:30:00+00:00",
+    )
+
+    assert (
+        repo.reopen_talk(
+            talk.id, learner_id=learner_id, now_iso="2026-12-10T11:00:00+00:00"
+        )
+        is False
+    )
+
+    untouched = repo.get_talk(talk.id)
+    assert untouched is not None and untouched.closed_at == "2026-12-10T10:00:00+00:00"
+    still_open = repo.get_talk(mine.id)
+    assert still_open is not None and still_open.closed_at is None
+
+
+def test_reopen_talk_returns_false_for_an_unknown_talk(repo, learner_id):
+    current = repo.open_talk(
+        learner_id=learner_id,
+        material_id=_material(repo).id,
+        now_iso="2026-12-10T09:00:00+00:00",
+    )
+
+    assert (
+        repo.reopen_talk(
+            999, learner_id=learner_id, now_iso="2026-12-10T11:00:00+00:00"
+        )
+        is False
+    )
+
+    still_open = repo.get_talk(current.id)
+    assert still_open is not None and still_open.closed_at is None
+
+
+def test_deleting_the_material_removes_its_talk_by_fk(repo, conn, learner_id):
+    """A talk whose material vanished is already gone, so reopen cannot resurrect it."""
+    material = _material(repo)
+    talk = repo.open_talk(
+        learner_id=learner_id,
+        material_id=material.id,
+        now_iso="2026-12-10T09:00:00+00:00",
+    )
+    with conn:
+        conn.execute("DELETE FROM materials WHERE id = ?", (material.id,))
+
+    assert repo.get_talk(talk.id) is None
+    assert (
+        repo.reopen_talk(
+            talk.id, learner_id=learner_id, now_iso="2026-12-10T11:00:00+00:00"
+        )
+        is False
+    )
+
+
 def test_open_free_talk_creates_a_talk_without_material(repo, learner_id):
     talk = repo.open_free_talk(learner_id=learner_id, now_iso="2026-12-10T09:00:00+00:00")
     assert isinstance(talk, Talk)
