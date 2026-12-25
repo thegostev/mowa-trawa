@@ -15,6 +15,12 @@ from pathlib import Path
 
 import pytest
 
+from babciobot.bot.app import (
+    LAST_SEEN_TASK_KEY,
+    PING_TASK_KEY,
+    build_application,
+    init_database,
+)
 from babciobot.bot.last_seen import (
     DEFAULT_INTERVAL_SECONDS,
     start_last_seen_loop,
@@ -90,3 +96,35 @@ async def test_the_loop_writes_at_once_and_repeats_on_the_interval(db_path: Path
         await asyncio.gather(task, return_exceptions=True)
     assert first is not None and second is not None
     assert second - first == timedelta(seconds=1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("healthcheck_url", [None, "https://hc-ping.com/abc"])
+async def test_build_application_starts_last_seen_in_post_init(
+    tmp_config, monkeypatch, healthcheck_url: str | None
+) -> None:
+    """Every application run starts the writer in ``post_init``, URL or no URL."""
+    if healthcheck_url is None:
+        monkeypatch.delenv("HEALTHCHECK_URL_BOT", raising=False)
+    else:
+        monkeypatch.setenv("HEALTHCHECK_URL_BOT", healthcheck_url)
+    init_database(tmp_config)
+    app = build_application(
+        tmp_config,
+        "123456:fake-token-for-tests",
+        ping_sender=lambda endpoint, timeout: 200,
+    )
+    assert LAST_SEEN_TASK_KEY not in app.bot_data  # starts when the application runs
+
+    await app.post_init(app)
+
+    task = app.bot_data[LAST_SEEN_TASK_KEY]
+    ping_task = app.bot_data[PING_TASK_KEY]
+    assert isinstance(task, asyncio.Task)
+    try:
+        await wait_until(lambda: read_row(tmp_config.storage.db_path) is not None)
+    finally:
+        task.cancel()
+        ping_task.cancel()
+        await asyncio.gather(task, ping_task, return_exceptions=True)
+    assert read_row(tmp_config.storage.db_path) is not None

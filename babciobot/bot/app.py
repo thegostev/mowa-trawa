@@ -19,7 +19,7 @@ from telegram.ext import Application, ApplicationBuilder, CommandHandler, Messag
 from telegram.request import HTTPXRequest
 
 from babciobot import db
-from babciobot.bot import handlers
+from babciobot.bot import handlers, last_seen
 from babciobot.bot.healthcheck import DEFAULT_INTERVAL_SECONDS, LivenessBot, start_ping_loop
 from babciobot.bot.logging_setup import configure_logging
 from babciobot.config import Config, get_bot_token, load_config
@@ -29,6 +29,9 @@ log = logging.getLogger(__name__)
 
 #: ``app.bot_data`` key holding the dead-man ping task, so a test can inspect or cancel it.
 PING_TASK_KEY = "healthcheck_ping_task"
+
+#: ``app.bot_data`` key holding the last-seen writer task, so a test can inspect or cancel it.
+LAST_SEEN_TASK_KEY = "last_seen_task"
 
 
 def build_application(
@@ -64,7 +67,7 @@ def build_application(
     )
 
     async def post_init(application: Application) -> None:
-        """Start the outside-check ping loop once the application is initialised."""
+        """Start the dead-man ping and the last-seen writer once the application is ready."""
         application.bot_data[PING_TASK_KEY] = await start_ping_loop(
             application,
             config,
@@ -74,6 +77,9 @@ def build_application(
                 else ping_interval_seconds
             ),
             sender=ping_sender,
+        )
+        application.bot_data[LAST_SEEN_TASK_KEY] = await last_seen.start_last_seen_loop(
+            config.storage.db_path
         )
 
     app = ApplicationBuilder().bot(bot).post_init(post_init).build()
@@ -192,6 +198,7 @@ def run(config_path: str | Path = "config.toml", *, console_logs: bool = True) -
 
 
 __all__ = [
+    "LAST_SEEN_TASK_KEY",
     "PING_TASK_KEY",
     "build_application",
     "init_database",
