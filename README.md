@@ -1,4 +1,3 @@
-<img width="3024" height="4032" alt="mowa-trava-brukt" src="https://github.com/user-attachments/assets/814e149c-9d39-4d50-97a5-a2dd2479ca8d" />
 <div align="center">
 
 # 🌿 mowa-trawa
