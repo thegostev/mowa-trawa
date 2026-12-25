@@ -1,3 +1,4 @@
+<img width="3024" height="4032" alt="mowa-trava-brukt" src="https://github.com/user-attachments/assets/814e149c-9d39-4d50-97a5-a2dd2479ca8d" />
 <div align="center">
 
 # 🌿 mowa-trawa
@@ -27,11 +28,16 @@
 
 </div>
 
-<img width="1409" height="1071" alt="Screenshot 2026-12-23 at 21 38 37" src="https://github.com/user-attachments/assets/55c7e4d7-4d24-4e6e-89e2-24be880ed068" />
+---
 
 ## 💡 What it is
 
 mowa-trawa posts short telc-style drills to your Telegram group, so you practise Polish a little every day without opening a textbook. Tap one button under any drill and an AI coach checks your text or voice answer, fixes your Polish and tells you how you sound - so you walk into the telc B1·B2 exam already used to its tasks.
+
+
+<img width="1409" height="1071" alt="Screenshot 2026-12-23 at 21 38 37" src="https://github.com/user-attachments/assets/55c7e4d7-4d24-4e6e-89e2-24be880ed068" />
+
+<img width="3024" height="4032" alt="mowa-trava-brukt" src="https://github.com/user-attachments/assets/d6ddc9f8-4371-4984-a1e5-100d9d9c61b0" />
 
 ---
 
