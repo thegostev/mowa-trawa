@@ -865,16 +865,30 @@ def test_handle_dm_feeds_the_talk_history_back_to_the_coach(configured_config):
     assert llm.calls[1][1][-1] == {"role": "user", "content": "druga wiadomość"}
 
 
-def test_handle_dm_without_an_open_talk_asks_for_a_work_button(configured_config):
+def test_handle_dm_without_an_open_talk_starts_a_free_chat(configured_config):
+    """No open talk and no previous material: the DM opens a material-less talk."""
     init_database(configured_config)
     learner = configured_config.learners["ania"]
-    llm = FakeCoachLlm()
+    llm = FakeCoachLlm("Cześć! O czym chcesz porozmawiać?")
 
     answer = handlers.handle_dm(configured_config, learner, 111111, "Cześć", llm=llm)
 
-    assert answer == no_open_talk("uk")
-    assert llm.calls == []
-    assert _message_rows(configured_config) == []
+    assert answer == "Cześć! O czym chcesz porozmawiać?"
+    talks = _talks(configured_config)
+    assert len(talks) == 1
+    assert talks[0]["material_id"] is None and talks[0]["closed_at"] is None
+    job, messages = llm.calls[0]
+    assert job == "coach"
+    assert messages[0]["role"] == "system" and "Ukrainian" in messages[0]["content"]
+    assert not any("Ukrainian → Polish" in message["content"] for message in messages)
+    assert messages[-1] == {"role": "user", "content": "Cześć"}
+    rows = _message_rows(configured_config)
+    assert [(row["direction"], row["text"]) for row in rows] == [
+        ("in", "Cześć"),
+        ("out", answer),
+    ]
+    assert all(row["talk_id"] == talks[0]["id"] for row in rows)
+    assert _streak_rows(configured_config) == []
 
 
 def test_handle_dm_closes_an_idle_talk_lazily(configured_config):
