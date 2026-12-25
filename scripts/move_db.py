@@ -12,6 +12,7 @@ Usage:
 
 from __future__ import annotations
 
+import sqlite3
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -63,3 +64,44 @@ def plan_move(source: Path, dest: Path) -> MovePlan:
             raise MoveError(f"refusing to overwrite existing file: {path}")
     remove = tuple(path for path in (source, *_sidecars(source)) if path.exists())
     return MovePlan(source=source, dest=dest, remove=remove)
+
+
+def _quote(name: str) -> str:
+    """Quote a table name for use in SQL."""
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _table_names(conn: sqlite3.Connection) -> list[str]:
+    """Return the user table names in a database, sorted."""
+    sql = "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+    return [str(row[0]) for row in conn.execute(sql).fetchall()]
+
+
+def _row_counts(conn: sqlite3.Connection) -> dict[str, int]:
+    """Return ``table name -> row count`` for every user table on ``conn``."""
+    return {
+        name: int(conn.execute(f"SELECT count(*) FROM {_quote(name)}").fetchone()[0])
+        for name in _table_names(conn)
+    }
+
+
+def verify_database(path: Path, expected: dict[str, int]) -> None:
+    """Check integrity, per-table row counts and that every row can be read."""
+    try:
+        conn = sqlite3.connect(path)
+    except sqlite3.Error as exc:
+        raise MoveError(f"cannot read {path}: {exc}") from exc
+    try:
+        integrity = [str(row[0]) for row in conn.execute("PRAGMA integrity_check")]
+        if integrity != ["ok"]:
+            raise MoveError(f"integrity check failed for {path}: {integrity}")
+        counts = _row_counts(conn)
+        if counts != expected:
+            raise MoveError(f"row counts differ for {path}: expected {expected}, got {counts}")
+        for name in counts:
+            for _row in conn.execute(f"SELECT * FROM {_quote(name)}"):
+                pass
+    except sqlite3.Error as exc:
+        raise MoveError(f"cannot read {path}: {exc}") from exc
+    finally:
+        conn.close()
