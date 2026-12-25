@@ -1,9 +1,10 @@
-"""Opening a coaching talk from the Work button (Заряджай), ADR 0003.
+"""Opening a coaching talk from the Work button (Заряджай) or the free-chat link, ADR 0003.
 
 One tap arrives as ``/start m<material_id>`` in the learner's DM. This module is the whole
 domain step behind that payload: make sure the learner row exists, load the material, and
 let :meth:`MaterialsRepository.open_talk` reuse or reopen the talk for that pair — closing
-whatever other talk the learner had open. The handler only renders the reply.
+whatever other talk the learner had open. ``/start f`` is the same move for a free chat:
+a talk with no material, reused or reopened. The handler only renders the reply.
 """
 
 from __future__ import annotations
@@ -22,6 +23,14 @@ class OpenedTalk:
     """What one Work button tap opened: the material and its now-open talk."""
 
     material: Material
+    talk: Talk
+    learner: LearnerRecord
+
+
+@dataclass(frozen=True)
+class OpenedFreeTalk:
+    """What ``/start f`` opened: the learner's free chat (a talk with no material)."""
+
     talk: Talk
     learner: LearnerRecord
 
@@ -57,3 +66,26 @@ def open_material_talk(
     )
     talk = repo.open_talk(learner_id=learner.id, material_id=material_id, now_iso=when)
     return OpenedTalk(material=material, talk=talk, learner=learner)
+
+
+def open_free_talk(
+    conn: sqlite3.Connection,
+    *,
+    learner_slug: str,
+    learner_display_name: str,
+    now_iso: str | None = None,
+) -> OpenedFreeTalk:
+    """Open or reopen the learner's free chat (a talk with no material).
+
+    Args:
+        conn: An open connection from :func:`babciobot.db.schema.connect`.
+        learner_slug: The learner's stable config key.
+        learner_display_name: How config addresses the learner.
+        now_iso: Clock seam; defaults to the current UTC instant.
+    """
+    when = now_iso or utc_now_iso()
+    learner = ensure_learner(
+        conn, slug=learner_slug, display_name=learner_display_name, now_iso=when
+    )
+    talk = MaterialsRepository(conn).open_free_talk(learner_id=learner.id, now_iso=when)
+    return OpenedFreeTalk(talk=talk, learner=learner)

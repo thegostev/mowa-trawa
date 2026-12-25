@@ -31,6 +31,13 @@ _TALK_OPENED: dict[str, str] = {
     "ru": "Говорим о материале #{material_id} — {label}.",
 }
 
+_FREE_TALK_OPENED: dict[str, str] = {
+    "uk": "Розмовляємо з тренером. Про що хочеш поговорити?",
+    "pl": "Rozmawiamy z trenerem. O czym chcesz porozmawiać?",
+    "en": "Let's chat with the coach. What would you like to talk about?",
+    "ru": "Разговариваем с тренером. О чём хочешь поговорить?",
+}
+
 _UNKNOWN_MATERIAL: dict[str, str] = {
     "uk": "Не бачу такого матеріалу — відкрий його кнопкою «Заряджай» у групі.",
     "pl": "Nie widzę takiego materiału — otwórz go przyciskiem «Заряджай» w grupie.",
@@ -186,6 +193,11 @@ def talk_opened(
 def unknown_material(coach_language: str = DEFAULT_COACH_LANGUAGE) -> str:
     """Return the one line for a Work button pointing at a material we never saw."""
     return _line(_UNKNOWN_MATERIAL, coach_language)
+
+
+def free_talk_opened(coach_language: str = DEFAULT_COACH_LANGUAGE) -> str:
+    """Return the one short line confirming ``/start f`` opened the free chat."""
+    return _line(_FREE_TALK_OPENED, coach_language)
 
 
 def no_open_talk(coach_language: str = DEFAULT_COACH_LANGUAGE) -> str:
