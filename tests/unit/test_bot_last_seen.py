@@ -9,12 +9,16 @@ whether or not a healthcheck URL is configured.
 from __future__ import annotations
 
 import asyncio
+import logging
+import sqlite3
+import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
+from babciobot.bot import last_seen as last_seen_module
 from babciobot.bot.app import (
     LAST_SEEN_TASK_KEY,
     PING_TASK_KEY,
@@ -96,6 +100,88 @@ async def test_the_loop_writes_at_once_and_repeats_on_the_interval(db_path: Path
         await asyncio.gather(task, return_exceptions=True)
     assert first is not None and second is not None
     assert second - first == timedelta(seconds=1)
+
+
+@pytest.mark.asyncio
+async def test_the_loop_writes_on_a_worker_thread(db_path: Path, monkeypatch) -> None:
+    """The db write runs off the event loop via ``asyncio.to_thread``."""
+    real_write = last_seen_module.write_last_seen
+    worker_threads: list[threading.Thread] = []
+
+    def recording_write(path: str | Path, now: datetime | None = None) -> None:
+        """Record the thread that performs the write, then do the real write."""
+        worker_threads.append(threading.current_thread())
+        real_write(path, now)
+
+    monkeypatch.setattr(last_seen_module, "write_last_seen", recording_write)
+    task = await start_last_seen_loop(db_path, interval_seconds=60)
+    try:
+        await wait_until(lambda: bool(worker_threads))
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    assert worker_threads[0] is not threading.main_thread()
+    assert read_row(db_path) is not None
+
+
+@pytest.mark.asyncio
+async def test_a_blocking_write_does_not_stall_the_event_loop(db_path: Path, monkeypatch) -> None:
+    """While a slow write runs in its thread, other coroutines keep ticking."""
+    real_write = last_seen_module.write_last_seen
+
+    def slow_write(path: str | Path, now: datetime | None = None) -> None:
+        """Imitate a locked database that takes a moment to write."""
+        threading.Event().wait(0.15)
+        real_write(path, now)
+
+    monkeypatch.setattr(last_seen_module, "write_last_seen", slow_write)
+    task = await start_last_seen_loop(db_path, interval_seconds=60)
+    ticks = 0
+
+    async def ticker() -> None:
+        """Count event-loop turns while the write is in flight."""
+        nonlocal ticks
+        while True:
+            ticks += 1
+            await asyncio.sleep(0.01)
+
+    ticker_task = asyncio.create_task(ticker())
+    try:
+        await asyncio.sleep(0.08)
+        ticks_during_write = ticks
+    finally:
+        ticker_task.cancel()
+        task.cancel()
+        await asyncio.gather(ticker_task, task, return_exceptions=True)
+    assert ticks_during_write >= 3
+
+
+@pytest.mark.asyncio
+async def test_a_failed_write_is_logged_and_the_loop_keeps_trying(
+    db_path: Path, monkeypatch, caplog
+) -> None:
+    """One broken write is logged and the next tick succeeds instead of killing the task."""
+    real_write = last_seen_module.write_last_seen
+    attempts = 0
+
+    def flaky_write(path: str | Path, now: datetime | None = None) -> None:
+        """Fail the first write, as a locked database would, then behave."""
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise sqlite3.OperationalError("database is locked")
+        real_write(path, now)
+
+    monkeypatch.setattr(last_seen_module, "write_last_seen", flaky_write)
+    with caplog.at_level(logging.WARNING):
+        task = await start_last_seen_loop(db_path, interval_seconds=0.01)
+        try:
+            await wait_until(lambda: read_row(db_path) is not None)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    assert attempts >= 2
+    assert "last-seen" in caplog.text
 
 
 @pytest.mark.asyncio
