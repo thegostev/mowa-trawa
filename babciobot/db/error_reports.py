@@ -70,7 +70,8 @@ def record_error_report(
         talk_row = conn.execute(_OPEN_TALK_SQL, (learner_id,)).fetchone()
         if talk_row is not None:
             talk_id = int(talk_row["id"])
-            material_id = int(talk_row["material_id"])
+            raw_material_id = talk_row["material_id"]
+            material_id = int(raw_material_id) if raw_material_id is not None else None
 
     with conn:
         cur = conn.execute(

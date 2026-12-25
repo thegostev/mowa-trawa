@@ -145,6 +145,9 @@ def handle_dm(
             log.info("dm without an open talk chat_id=%s learner=%s", chat_id, learner.key)
             return no_open_talk(learner.coach_language)
 
+        if talk.material_id is None:
+            log.info("dm in free talk_id=%s chat_id=%s learner=%s", talk.id, chat_id, learner.key)
+            return no_open_talk(learner.coach_language)
         material = repo.get(talk.material_id)
         if material is None:  # the talks FK makes this impossible; log it if it happens
             log.error("talk_id=%s points at missing material_id=%s", talk.id, talk.material_id)
