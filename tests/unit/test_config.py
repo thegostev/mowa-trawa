@@ -13,6 +13,7 @@ from babciobot.config import (
     ConfigError,
     ModeSchedule,
     ScheduleKind,
+    StorageConfig,
     _load_dotenv,
     get_api_key,
     get_bot_token,
@@ -82,6 +83,31 @@ def test_model_for_returns_value(tmp_config):
 def test_model_for_unknown_job_raises(tmp_config):
     with pytest.raises(ConfigError, match="No model configured"):
         tmp_config.model_for("essay-grading")
+
+
+def test_storage_default_is_next_to_env():
+    """StorageConfig defaults to the path outside the repo and the synced vault."""
+    assert StorageConfig().db_path == Path("~/Projects/babciobot/babciobot.db")
+
+
+def test_shipped_config_uses_the_default_storage_path():
+    cfg = load_config(REPO_CONFIG, load_secrets=False)
+    assert cfg.storage.db_path == Path("~/Projects/babciobot/babciobot.db").expanduser()
+
+
+@pytest.mark.parametrize(
+    "db_path",
+    [
+        "/Users/a/Documents/Obsidian/Vault/data/babciobot.db",
+        "/Users/a/Library/Mobile Documents/iCloud~md~obsidian/Documents/Vault/b.db",
+        "/Users/a/iCloud~md~obsidian/Vault/b.db",
+    ],
+)
+def test_db_path_inside_synced_folder_raises(tmp_path, db_path):
+    """SQLite WAL files must never sit in a synced notes folder (LAG-1453)."""
+    path = _write(tmp_path / "c.toml", MINIMAL_LLM + f"[storage]\ndb_path='{db_path}'\n")
+    with pytest.raises(ConfigError, match="synced"):
+        load_config(path, load_secrets=False)
 
 
 def test_relative_db_path_resolves_against_repo_root(tmp_path):

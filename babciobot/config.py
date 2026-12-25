@@ -45,6 +45,18 @@ DEFAULT_COACH_LANGUAGE = "uk"
 # Weekday tokens a ``weekly`` schedule accepts, in calendar order (Monday first).
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
+#: Path parts that mark a synced notes folder. The live DB must stay out of them.
+SYNCED_MARKERS = ("/Documents/Obsidian/", "iCloud~md~obsidian", "/Mobile Documents/")
+
+#: Default SQLite path: next to .env, outside the repo and any synced vault (LAG-1453).
+DEFAULT_DB_PATH = Path("~/Projects/babciobot/babciobot.db")
+
+
+def is_synced_path(path: Path) -> bool:
+    """Return True if ``path`` sits inside a synced notes folder."""
+    text = str(path)
+    return any(marker in text for marker in SYNCED_MARKERS)
+
 
 def _as_int(value: object) -> int:
     """Coerce a TOML scalar to int; TypeError/ValueError when it is not numeric."""
@@ -79,9 +91,9 @@ class SecretsConfig:
 
 @dataclass(frozen=True)
 class StorageConfig:
-    """Where the SQLite ``llm_calls`` log lives."""
+    """Where the SQLite database lives (outside the synced vault and repo)."""
 
-    db_path: Path  # absolute; "~" expanded, relative paths resolved against the repo root
+    db_path: Path = DEFAULT_DB_PATH  # "~" expanded; relative paths resolve against the repo root
 
 
 @dataclass(frozen=True)
@@ -1010,11 +1022,15 @@ def load_config(
     secrets = SecretsConfig(env_path=Path(str(secrets_raw.get("env_path", ""))).expanduser())
 
     storage_raw = raw.get("storage", {})
-    db_path = Path(
-        str(storage_raw.get("db_path", "~/Projects/babciobot/data/babciobot.db"))
-    ).expanduser()
+    db_path = Path(str(storage_raw.get("db_path", DEFAULT_DB_PATH))).expanduser()
     if not db_path.is_absolute():
         db_path = repo_root / db_path
+    if is_synced_path(db_path):
+        raise ConfigError(
+            f"[storage] db_path {db_path} is inside a synced notes folder. SQLite WAL "
+            f"files must stay out of iCloud/Obsidian sync; set db_path to "
+            f"{DEFAULT_DB_PATH} (next to .env) or another path outside the vault."
+        )
     storage = StorageConfig(db_path=db_path)
 
     raw_models = raw.get("models", {})

@@ -18,9 +18,9 @@ env_path = "~/Projects/babciobot/.env"
 
 [storage]
 # SQLite database. Keep it OUTSIDE the synced vault: WAL files change on every write and
-# a notes sync (iCloud/Obsidian) can corrupt them. "~" is expanded; relative paths resolve
-# against the repo root.
-db_path = "~/Projects/babciobot/data/babciobot.db"
+# a notes sync (iCloud/Obsidian) can corrupt them. The config loader refuses a path inside
+# a synced folder. "~" is expanded; relative paths resolve against the repo root.
+db_path = "~/Projects/babciobot/babciobot.db"
 
 [models]
 # Per-job model choice — the correctness escape hatch. Ids checked against the live
