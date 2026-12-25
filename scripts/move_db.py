@@ -36,6 +36,16 @@ class MovePlan:
     remove: tuple[Path, ...]
 
 
+@dataclass(frozen=True)
+class MoveResult:
+    """The verified per-table counts of a finished move and the files removed."""
+
+    source: Path
+    dest: Path
+    row_counts: dict[str, int]
+    removed: tuple[Path, ...]
+
+
 def _absolute(path: Path) -> Path:
     """Return ``path`` expanded, absolute and resolved."""
     return path.expanduser().resolve()
@@ -105,3 +115,51 @@ def verify_database(path: Path, expected: dict[str, int]) -> None:
         raise MoveError(f"cannot read {path}: {exc}") from exc
     finally:
         conn.close()
+
+
+def _copy_database(source: Path, dest: Path) -> dict[str, int]:
+    """Copy ``source`` to ``dest`` with the online backup API; return source row counts."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    partial = dest.with_name(dest.name + ".partial")
+    if partial.exists():
+        raise MoveError(f"refusing to overwrite existing file: {partial}")
+    try:
+        src = sqlite3.connect(source)
+    except sqlite3.Error as exc:
+        raise MoveError(f"cannot open source {source}: {exc}") from exc
+    try:
+        counts = _row_counts(src)
+        try:
+            dst = sqlite3.connect(partial)
+        except sqlite3.Error as exc:
+            raise MoveError(f"cannot create {partial}: {exc}") from exc
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+        if dest.exists():
+            raise MoveError(f"refusing to overwrite existing file: {dest}")
+        partial.rename(dest)
+    except sqlite3.Error as exc:
+        raise MoveError(f"copy of {source} failed: {exc}") from exc
+    finally:
+        src.close()
+        partial.unlink(missing_ok=True)
+    return counts
+
+
+def move_database(source: Path, dest: Path) -> MoveResult:
+    """Validate, copy, verify every row, then delete the old database files."""
+    plan = plan_move(source, dest)
+    counts = _copy_database(plan.source, plan.dest)
+    try:
+        verify_database(plan.dest, counts)
+    except MoveError:
+        plan.dest.unlink(missing_ok=True)
+        raise
+    removed: list[Path] = []
+    for path in (plan.source, *_sidecars(plan.source)):
+        if path.exists():
+            path.unlink()
+            removed.append(path)
+    return MoveResult(plan.source, plan.dest, counts, tuple(removed))

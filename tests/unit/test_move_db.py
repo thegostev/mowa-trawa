@@ -10,7 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from scripts.move_db import MoveError, plan_move, verify_database
+from scripts import move_db as move_db_module
+from scripts.move_db import MoveError, move_database, plan_move, verify_database
 
 
 def _make_db(path: Path, tables: dict[str, int]) -> Path:
@@ -63,3 +64,25 @@ def test_verify_rejects_wrong_row_counts(tmp_path: Path) -> None:
     db = _make_db(tmp_path / "copy.db", {"t": 2})
     with pytest.raises(MoveError, match="row counts"):
         verify_database(db, {"t": 3})
+
+
+def test_verify_rejects_unreadable_file(tmp_path: Path) -> None:
+    bad = tmp_path / "bad.db"
+    bad.write_bytes(b"not a sqlite database")
+    with pytest.raises(MoveError, match="cannot read|integrity"):
+        verify_database(bad, {})
+
+
+def test_failed_verification_keeps_source_and_removes_copy(tmp_path: Path, monkeypatch) -> None:
+    src = _make_db(tmp_path / "live.db", {"t": 2})
+    dest = tmp_path / "new.db"
+
+    def boom(path: Path, expected: dict[str, int]) -> None:
+        raise MoveError("integrity check failed")
+
+    monkeypatch.setattr(move_db_module, "verify_database", boom)
+    with pytest.raises(MoveError, match="integrity"):
+        move_database(src, dest)
+    assert src.is_file()
+    assert not dest.exists()
+    assert not dest.with_name(dest.name + ".partial").exists()
