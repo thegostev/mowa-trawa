@@ -2,13 +2,24 @@
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from babciobot.modes.heartbeat.stats import HeartbeatSnapshot, LearnerStreak, render_report
+from babciobot.config import Config, ModeConfig
+from babciobot.db import connect, init_db
+from babciobot.db.last_seen import record_last_seen
+from babciobot.modes.heartbeat.stats import (
+    DEFAULT_STALE_MINUTES,
+    HeartbeatSnapshot,
+    LearnerStreak,
+    read_snapshot,
+    render_report,
+)
 
 FROZEN_NOW = datetime(2026, 12, 10, 9, 0, 0, tzinfo=UTC)
+FRESH = FROZEN_NOW - timedelta(minutes=5)
 
 
 def _snapshot(
@@ -16,6 +27,8 @@ def _snapshot(
     posted: int = 3,
     last_posted_at: datetime | None = FROZEN_NOW - timedelta(hours=15),
     streaks: tuple[LearnerStreak, ...] = (),
+    last_seen_at: datetime | None = FRESH,
+    stale_after: timedelta = timedelta(minutes=DEFAULT_STALE_MINUTES),
 ) -> HeartbeatSnapshot:
     """Build the statistics a heartbeat report renders."""
     return HeartbeatSnapshot(
@@ -23,6 +36,8 @@ def _snapshot(
         posted_last_7_days=posted,
         last_posted_at=last_posted_at,
         streaks=streaks,
+        last_seen_at=last_seen_at,
+        stale_after=stale_after,
     )
 
 
@@ -85,3 +100,46 @@ def test_report_without_learners_says_so() -> None:
     text = render_report(_snapshot())
     assert "Streaks: no learners configured." in text
     assert "- " not in text
+
+
+# --- reading the last-seen stamp and stale threshold (LAG-1458) ----------------------
+
+
+def test_read_snapshot_reads_the_last_seen_stamp(tmp_config: Config) -> None:
+    """The stored last-seen row becomes an aware UTC instant on the snapshot."""
+    init_db(tmp_config.storage.db_path)
+    seen = datetime(2026, 12, 10, 8, 55, tzinfo=UTC)
+    conn = connect(tmp_config.storage.db_path)
+    try:
+        record_last_seen(conn, seen)
+    finally:
+        conn.close()
+
+    assert read_snapshot(tmp_config, FROZEN_NOW).last_seen_at == seen
+
+
+def test_read_snapshot_reports_no_last_seen_when_absent(tmp_config: Config) -> None:
+    """A database the bot never stamped has no last-seen value."""
+    init_db(tmp_config.storage.db_path)
+
+    assert read_snapshot(tmp_config, FROZEN_NOW).last_seen_at is None
+
+
+def test_read_snapshot_defaults_the_stale_threshold(tmp_config: Config) -> None:
+    """With no ``stale_minutes`` knob the snapshot uses the sensible default."""
+    init_db(tmp_config.storage.db_path)
+
+    snapshot = read_snapshot(tmp_config, FROZEN_NOW)
+
+    assert snapshot.stale_after == timedelta(minutes=DEFAULT_STALE_MINUTES)
+
+
+def test_read_snapshot_takes_the_stale_threshold_from_config(tmp_config: Config) -> None:
+    """``[modes.heartbeat] stale_minutes`` reaches the snapshot."""
+    config = dataclasses.replace(
+        tmp_config,
+        modes={"heartbeat": ModeConfig(settings={"stale_minutes": 5})},
+    )
+    init_db(config.storage.db_path)
+
+    assert read_snapshot(config, FROZEN_NOW).stale_after == timedelta(minutes=5)
