@@ -24,6 +24,7 @@ from babciobot.bot.logging_setup import configure_logging
 from babciobot.bot.status import check_database, collect_status
 from babciobot.coach.messages import (
     coach_failed,
+    free_talk_opened,
     no_open_talk,
     pronunciation_coach,
     voice_busy,
@@ -492,6 +493,47 @@ async def test_plain_start_never_falls_back_to_the_latest_material(configured_co
 
     assert _talks(configured_config) == []
     assert "111111" in update.effective_message.replies[0]
+
+
+def test_parse_start_free_reads_the_free_chat_payload():
+    assert handlers.parse_start_free(("f",)) is True
+    assert handlers.parse_start_free(()) is False
+    assert handlers.parse_start_free(("m7",)) is False
+    assert handlers.parse_start_free(("ff",)) is False
+
+
+async def _start_free(config: Any, *, chat_id: int = 111111) -> Any:
+    """Send the free chat's ``/start f`` payload as one learner."""
+    update = make_update("/start f", chat_id=chat_id, chat_type=PRIVATE)
+    await handlers.start_command(update, make_context(config, args=("f",)))
+    return update
+
+
+@pytest.mark.asyncio
+async def test_start_f_opens_the_free_chat(configured_config):
+    """``/start f`` opens a talk with no material and says so in one line."""
+    init_database(configured_config)
+
+    update = await _start_free(configured_config)
+
+    talks = _talks(configured_config)
+    assert len(talks) == 1
+    assert talks[0]["material_id"] is None and talks[0]["closed_at"] is None
+    assert update.effective_message.replies == [free_talk_opened("uk")]
+
+
+@pytest.mark.asyncio
+async def test_start_f_closes_a_material_talk_and_reuses_the_same_free_chat(configured_config):
+    material_id = _posted_material(configured_config)
+    await _tap_work_button(configured_config, material_id)
+
+    await _start_free(configured_config)
+    await _start_free(configured_config)
+
+    talks = _talks(configured_config)
+    assert [row["material_id"] for row in talks] == [material_id, None]
+    assert talks[0]["closed_at"] is not None
+    assert talks[1]["closed_at"] is None
 
 
 # --------------------------------------------------------------------------- /status
