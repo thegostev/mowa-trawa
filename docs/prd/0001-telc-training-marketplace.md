@@ -36,7 +36,8 @@ shape of the product:
    A different mix means a different group. Each post has a Work button that opens a DM
    talk for that material.
 6. **Plugins are executables.** One plugin = one Python entry point (`bin/run-mode <mode>
-   --group <slug>`). Times live in the scheduler (Apple Shortcuts on the Mac), per ADR 0001.
+   --group <slug>`). Times live in `config.toml`; launchd calendar jobs on the Mac start
+   them, per ADR 0001.
 7. **Model for N groups, run 1.** Materials carry a group key now; one group runs today.
 8. **Bad Polish is the top risk.** Learners report it with `/zglos <reason>` in the DM;
    reports go to `error_reports` (the flagged set), kept apart as bad examples.
@@ -62,7 +63,7 @@ no image generation, and the exam date leaves room for two oral plugins at most.
   catalog like a shopping cart: pick plugins, pick day parts (first / second part of the
   day). Replaces hand-set group settings.
 - **Scale.** Many groups, outside users, scheduler inside a hosted service instead of
-  Shortcuts on one Mac. A separate decision when it comes.
+  launchd on one Mac. A separate decision when it comes.
 - Plugin `level` (b1/b2) per group.
 - Audio-native feedback on pace and pronunciation beyond hints.
 

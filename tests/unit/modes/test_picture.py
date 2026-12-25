@@ -97,7 +97,7 @@ def make_mode(
 
 
 def test_registry_exposes_picture() -> None:
-    """The mode ships registered under the name the Shortcut uses."""
+    """The mode ships registered under the name the scheduler uses."""
     mode = get_mode("picture")
     assert mode.name == "picture"
     assert mode.produces_material is True

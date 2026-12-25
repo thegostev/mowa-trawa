@@ -17,7 +17,8 @@ chatter does not reach the bot (privacy mode).
 where a group sets nothing. `[groups.<slug>]` in `config.toml` carries the group's chat id
 and per-plugin overrides over `[modes.<name>]`; the slug is the key stored on every
 training material, and `bin/run-mode <mode> --group <slug>` picks it. Set by the human;
-times still live in the scheduler.
+run times live in the same file (`schedule` under `[modes.<name>]` or a group override)
+and the scheduler reads them.
 
 **Catalog** - (future) the group's chosen set of training plugins and day parts, picked by
 the user with buttons, like filling a cart. Reconfigurable. Not built; see the PRD.
@@ -159,9 +160,10 @@ Telegram. One-shot `Bot`, no polling.
 `https://t.me/<bot_username>?start=m<material_id>` that opens or reopens the coaching talk
 for one material.
 
-**Scheduler** - whatever starts mode scripts: Apple Shortcuts on the always-on Mac mini
-today (ADR 0001); launchd calendar jobs from `config.toml` are planned (LAG-1220). Always
-outside the bot.
+**Scheduler** - whatever starts mode scripts: launchd calendar jobs on the always-on Mac
+mini, rendered from `config.toml` by `scripts/render_mode_plists.py` and installed as
+LaunchAgents in `~/Library/LaunchAgents` (ADR 0001, LAG-1220; `docs/scheduling-modes.md`).
+Always outside the bot.
 
 **Heartbeat** - a weekly mode run that posts liveness to the group: materials posted in
 the last 7 days, the time of the last one, and each learner's streak. Stores no material.

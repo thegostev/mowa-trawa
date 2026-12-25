@@ -210,7 +210,7 @@ class PrintPoster:
 
 
 class UnknownModeError(LookupError):
-    """Raised when a Shortcut names a mode that is not registered."""
+    """Raised when the scheduler names a mode that is not registered."""
 
     def __init__(self, name: str, available: tuple[str, ...]) -> None:
         names = ", ".join(available) or "(none)"
