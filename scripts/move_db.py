@@ -12,15 +12,17 @@ Usage:
 
 from __future__ import annotations
 
+import argparse
 import sqlite3
 import sys
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 # Run as `python scripts/move_db.py` without installing.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from babciobot.config import is_synced_path
+from babciobot.config import DEFAULT_DB_PATH, is_synced_path
 
 
 class MoveError(RuntimeError):
@@ -44,6 +46,11 @@ class MoveResult:
     dest: Path
     row_counts: dict[str, int]
     removed: tuple[Path, ...]
+
+
+def _log(message: str) -> None:
+    """Print one timestamped line (scripts use print, not logging)."""
+    print(f"{datetime.now(UTC).isoformat(timespec='seconds')} move-db {message}", flush=True)
 
 
 def _absolute(path: Path) -> Path:
@@ -163,3 +170,45 @@ def move_database(source: Path, dest: Path) -> MoveResult:
             path.unlink()
             removed.append(path)
     return MoveResult(plan.source, plan.dest, counts, tuple(removed))
+
+
+def _parse_args(argv: list[str] | None) -> argparse.Namespace:
+    """Parse the command line."""
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--source", type=Path, required=True, help="Old SQLite file to move out of the vault.")
+    parser.add_argument(
+        "--dest",
+        type=Path,
+        default=DEFAULT_DB_PATH,
+        help=f"New path outside the vault (default: {DEFAULT_DB_PATH}).",
+    )
+    parser.add_argument("--dry-run", action="store_true", help="Print the plan, change nothing.")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Move the database or print the plan; return the process exit code."""
+    args = _parse_args(argv)
+    try:
+        plan = plan_move(args.source, args.dest)
+        if args.dry_run:
+            remove = ", ".join(str(path) for path in plan.remove)
+            _log(f"[dry-run] would copy {plan.source} to {plan.dest} (online backup, verified)")
+            _log(f"[dry-run] would delete {remove}")
+            _log("[dry-run] wrote nothing")
+            return 0
+        result = move_database(plan.source, plan.dest)
+        rows = sum(result.row_counts.values())
+        removed = ", ".join(str(path) for path in result.removed)
+        _log(
+            f"moved {result.source} to {result.dest} "
+            f"({len(result.row_counts)} tables, {rows} rows verified); deleted {removed}"
+        )
+    except Exception as exc:  # noqa: BLE001 - any failure must give exit 1 and one log line
+        _log(f"FAILED: {exc}")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

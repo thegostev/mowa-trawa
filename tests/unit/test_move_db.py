@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from scripts import move_db as move_db_module
-from scripts.move_db import MoveError, move_database, plan_move, verify_database
+from scripts.move_db import MoveError, main, move_database, plan_move, verify_database
 
 
 def _make_db(path: Path, tables: dict[str, int]) -> Path:
@@ -145,3 +145,38 @@ def test_failed_verification_keeps_source_and_removes_copy(tmp_path: Path, monke
     assert src.is_file()
     assert not dest.exists()
     assert not dest.with_name(dest.name + ".partial").exists()
+
+
+def test_dry_run_prints_plan_and_changes_nothing(tmp_path: Path, capsys) -> None:
+    src = _make_db(tmp_path / "live.db", {"t": 2})
+    dest = tmp_path / "outside" / "new.db"
+    before = src.read_bytes()
+    code = main(["--source", str(src), "--dest", str(dest), "--dry-run"])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "[dry-run]" in out
+    assert str(src) in out
+    assert str(dest) in out
+    assert src.read_bytes() == before
+    assert not dest.exists()
+    assert not dest.parent.exists()
+
+
+def test_main_moves_database_and_exits_zero(tmp_path: Path, capsys) -> None:
+    src = _make_db(tmp_path / "live.db", {"t": 2})
+    dest = tmp_path / "outside" / "new.db"
+    assert main(["--source", str(src), "--dest", str(dest)]) == 0
+    assert dest.is_file()
+    assert not src.exists()
+    out = capsys.readouterr().out
+    assert "moved" in out
+    assert "2 rows verified" in out
+    assert _all_rows(dest) == {"t": ["t-0", "t-1"]}
+
+
+def test_main_refuses_synced_dest_with_exit_one(tmp_path: Path, capsys) -> None:
+    src = _make_db(tmp_path / "live.db", {"t": 1})
+    dest = Path("/Users/a/Documents/Obsidian/Vault/babciobot.db")
+    assert main(["--source", str(src), "--dest", str(dest)]) == 1
+    assert src.is_file()
+    assert "FAILED" in capsys.readouterr().out
