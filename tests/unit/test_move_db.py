@@ -29,6 +29,65 @@ def _make_db(path: Path, tables: dict[str, int]) -> Path:
     return path
 
 
+def _open_wal_with_pending_rows(path: Path, tables: dict[str, int]) -> sqlite3.Connection:
+    """Create a WAL database and keep a connection open so rows sit only in ``-wal``."""
+    conn = sqlite3.connect(path)
+    conn.execute("PRAGMA journal_mode = WAL;")
+    conn.execute("PRAGMA wal_autocheckpoint = 0;")
+    for table, rows in tables.items():
+        conn.execute(f"CREATE TABLE {table} (id INTEGER PRIMARY KEY, v TEXT)")
+        conn.executemany(
+            f"INSERT INTO {table} (v) VALUES (?)",
+            [(f"{table}-{i}",) for i in range(rows)],
+        )
+    conn.commit()
+    return conn
+
+
+def _all_rows(path: Path) -> dict[str, list[str]]:
+    """Reopen ``path`` and return every row's ``v`` value per table."""
+    conn = sqlite3.connect(path)
+    try:
+        names = [
+            str(row[0])
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master "
+                "WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+            )
+        ]
+        return {
+            name: [str(row[0]) for row in conn.execute(f"SELECT v FROM {name} ORDER BY id")]
+            for name in names
+        }
+    finally:
+        conn.close()
+
+
+def test_moves_db_and_verifies_every_row_including_wal(tmp_path: Path) -> None:
+    src = tmp_path / "vault" / "babciobot.db"
+    src.parent.mkdir()
+    live = _open_wal_with_pending_rows(src, {"learners": 2, "messages": 4})
+    try:
+        assert src.with_name(src.name + "-wal").exists()
+        assert src.with_name(src.name + "-shm").exists()
+        dest = tmp_path / "outside" / "babciobot.db"
+        result = move_database(src, dest)
+    finally:
+        live.close()
+
+    assert result.row_counts == {"learners": 2, "messages": 4}
+    assert result.dest == dest
+    assert dest.is_file()
+    for suffix in ("", "-wal", "-shm"):
+        assert not src.with_name(src.name + suffix).exists()
+
+    # Reopening the new file after the move reads every row: a restart keeps all rows.
+    assert _all_rows(dest) == {
+        "learners": ["learners-0", "learners-1"],
+        "messages": ["messages-0", "messages-1", "messages-2", "messages-3"],
+    }
+
+
 @pytest.mark.parametrize(
     "dest",
     [
