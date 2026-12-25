@@ -3,7 +3,7 @@
 ``/zglos`` is instant and free: the bot thanks the learner and, when the reason is missing,
 asks for it, in the language the coach speaks to that learner. A Work button tap (LAG-1169)
 gets one short line naming the material the talk is about, and an unknown material gets
-one line saying so.
+one line saying so. ``/pomoc`` and ``/koniec`` have their own lines below.
 """
 
 from __future__ import annotations
@@ -43,6 +43,51 @@ _NO_OPEN_TALK: dict[str, str] = {
     "pl": "Nie ma otwartej rozmowy. Otwórz materiał przyciskiem «Заряджай» w grupie.",
     "en": "There is no open talk. Open a material with the «Заряджай» button in the group.",
     "ru": "Нет открытого разговора. Открой материал кнопкой «Заряджай» в группе.",
+}
+
+_HELP: dict[str, str] = {
+    "uk": (
+        "Команди, які я розумію:\n\n"
+        "/dalej — наступний елемент\n"
+        "/zglos <причина> — повідомити, що моя польська неправильна\n"
+        "/koniec — закрити відкриту розмову\n"
+        "/pomoc — показати цей список"
+    ),
+    "pl": (
+        "Komendy, które rozumiem:\n\n"
+        "/dalej — następny element\n"
+        "/zglos <powód> — zgłosić, że mój polski jest niepoprawny\n"
+        "/koniec — zamknąć otwartą rozmowę\n"
+        "/pomoc — pokazać tę listę"
+    ),
+    "en": (
+        "Commands I understand:\n\n"
+        "/dalej — next item\n"
+        "/zglos <reason> — report that my Polish is wrong\n"
+        "/koniec — close the open talk\n"
+        "/pomoc — show this list"
+    ),
+    "ru": (
+        "Команды, которые я понимаю:\n\n"
+        "/dalej — следующий элемент\n"
+        "/zglos <причина> — сообщить, что мой польский неправильный\n"
+        "/koniec — закрыть открытый разговор\n"
+        "/pomoc — показать этот список"
+    ),
+}
+
+_TALK_CLOSED: dict[str, str] = {
+    "uk": "Розмову закрито. Щоб повернутися, натисни «Заряджай» у групі.",
+    "pl": "Rozmowa zamknięta. Żeby wrócić, naciśnij «Заряджай» w grupie.",
+    "en": "The talk is closed. To come back, tap «Заряджай» in the group.",
+    "ru": "Разговор закрыт. Чтобы вернуться, нажми «Заряджай» в группе.",
+}
+
+_NOTHING_TO_CLOSE: dict[str, str] = {
+    "uk": "Зараз немає відкритої розмови — закривати нічого.",
+    "pl": "Teraz nie ma otwartej rozmowy — nie ma czego zamykać.",
+    "en": "There is no open talk right now — nothing to close.",
+    "ru": "Сейчас нет открытого разговора — закрывать нечего.",
 }
 
 _VOICE_TOO_LONG: dict[str, str] = {
@@ -146,6 +191,21 @@ def unknown_material(coach_language: str = DEFAULT_COACH_LANGUAGE) -> str:
 def no_open_talk(coach_language: str = DEFAULT_COACH_LANGUAGE) -> str:
     """Return the line for a DM with no open talk: point at the Work button."""
     return _line(_NO_OPEN_TALK, coach_language)
+
+
+def help_text(coach_language: str = DEFAULT_COACH_LANGUAGE) -> str:
+    """Return the ``/pomoc`` help text listing every visible learner command."""
+    return _line(_HELP, coach_language)
+
+
+def talk_closed(coach_language: str = DEFAULT_COACH_LANGUAGE) -> str:
+    """Return the line confirming ``/koniec`` closed the open talk."""
+    return _line(_TALK_CLOSED, coach_language)
+
+
+def nothing_to_close(coach_language: str = DEFAULT_COACH_LANGUAGE) -> str:
+    """Return the line for ``/koniec`` when the learner has no open talk."""
+    return _line(_NOTHING_TO_CLOSE, coach_language)
 
 
 def coach_failed(coach_language: str = DEFAULT_COACH_LANGUAGE) -> str:
