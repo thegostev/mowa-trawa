@@ -11,7 +11,7 @@ import pytest
 
 from babciobot.db import connect, init_db, utc_now_iso
 from babciobot.materials import MaterialsRepository
-from babciobot.materials.opening import open_material_talk
+from babciobot.materials.opening import open_free_talk, open_material_talk
 
 
 @pytest.fixture
@@ -106,3 +106,43 @@ def test_an_unknown_material_opens_nothing(conn):
     assert _open(conn, 999) is None
     assert conn.execute("SELECT COUNT(*) FROM learners").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM talks").fetchone()[0] == 0
+
+
+def _free(conn, *, when: str = "2026-12-10T09:00:00+00:00"):
+    """Open the free chat as Ania (``/start f``)."""
+    return open_free_talk(
+        conn,
+        learner_slug="ania",
+        learner_display_name="Ania",
+        now_iso=when,
+    )
+
+
+def test_free_start_opens_a_talk_without_material_and_creates_the_learner_row(conn):
+    opened = _free(conn)
+
+    assert opened.talk.material_id is None
+    assert opened.talk.closed_at is None
+    assert opened.learner.slug == "ania"
+    assert conn.execute("SELECT slug FROM learners").fetchone()["slug"] == "ania"
+
+
+def test_free_start_again_reopens_the_same_free_talk(conn):
+    first = _free(conn)
+
+    second = _free(conn, when="2026-12-10T09:30:00+00:00")
+
+    assert second.talk.id == first.talk.id
+    assert second.talk.started_at == first.talk.started_at
+    assert second.talk.last_active_at == "2026-12-10T09:30:00+00:00"
+
+
+def test_free_start_closes_the_open_material_talk(conn):
+    material_opened = _open(conn, _material(conn))
+
+    opened = _free(conn, when="2026-12-10T10:00:00+00:00")
+
+    assert opened.talk.material_id is None
+    assert conn.execute(
+        "SELECT closed_at FROM talks WHERE id = ?", (material_opened.talk.id,)
+    ).fetchone()["closed_at"] == "2026-12-10T10:00:00+00:00"
