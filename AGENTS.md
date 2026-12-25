@@ -111,7 +111,7 @@ group post does not move it - and it closes lazily after `[coach] talk_idle_minu
 with no messages: the bot notices on her next message, never on a timer. A plain DM with no
 open talk asks on return when a previous material talk exists, otherwise it starts a free
 chat. Learner commands in the DM go to the bot first: `/dalej` and `/zglos` are forwarded to
-the mode, `/koniec` closes the talk, `/pomoc` lists them; `/chuj` is a hidden easter egg
+the mode, `/koniec` closes the talk, `/pomoc` lists them; `/zart` is a hidden easter egg
 with its own LLM job.
 
 Replies in a coaching talk (ADR 0002): every LLM answer goes through `coach.reply()`; modes
