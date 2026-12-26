@@ -7,8 +7,9 @@ knows about Telegram, LLMs or modes: it stores opaque JSON and timestamps.
 The talk writes are idempotent in the ways the bot needs them to be. ``open_talk`` reuses
 the newest talk for the same learner/material pair, closed or open, so a Work button tap
 brings its history back, and it leaves the learner with at most one open talk (ADR 0003);
-``open_free_talk`` does the same for a talk with no material (free chat). ``touch_talk``
-only moves an open talk; ``close_talk`` only closes one that is still open.
+``open_free_talk`` does the same for a talk with no material (free chat). ``reopen_talk``
+reopens a learner's talk by id, closing any other open talk of that learner.
+``touch_talk`` only moves an open talk; ``close_talk`` only closes one that is still open.
 """
 
 from __future__ import annotations
@@ -303,6 +304,34 @@ class MaterialsRepository:
         stored = self.get_talk(talk_id)
         assert stored is not None  # the insert above just wrote it
         return stored
+
+    def reopen_talk(self, talk_id: int, *, learner_id: int, now_iso: str) -> bool:
+        """Reopen a learner's talk by id and close every other open talk of theirs.
+
+        The ADR 0003 invariant (at most one open talk per learner) holds without going
+        through :meth:`open_talk` and its Work button path: ``closed_at`` is cleared,
+        ``last_active_at`` is bumped, and any other open talk is closed at ``now_iso``.
+
+        Args:
+            talk_id: ``talks.id`` to reopen.
+            learner_id: ``learners.id`` the talk must belong to.
+            now_iso: ISO8601 UTC value for ``last_active_at`` and the other talk's
+                ``closed_at``.
+
+        Returns:
+            True if the talk belongs to the learner and was reopened; False if it is
+            missing or belongs to someone else (nothing changes).
+        """
+        with self._conn:
+            cur = self._conn.execute(
+                "UPDATE talks SET closed_at = NULL, last_active_at = ? "
+                "WHERE id = ? AND learner_id = ?",
+                (now_iso, talk_id, learner_id),
+            )
+            if cur.rowcount != 1:
+                return False
+            self._close_other_open_talks(learner_id, keep_talk_id=talk_id, now_iso=now_iso)
+        return True
 
     def _close_other_open_talks(
         self, learner_id: int, *, keep_talk_id: int | None, now_iso: str
