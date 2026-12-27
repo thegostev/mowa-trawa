@@ -24,6 +24,7 @@ from babciobot.bot.logging_setup import configure_logging
 from babciobot.bot.status import check_database, collect_status
 from babciobot.coach.messages import (
     coach_failed,
+    free_talk_opened,
     no_open_talk,
     pronunciation_coach,
     voice_busy,
@@ -494,6 +495,47 @@ async def test_plain_start_never_falls_back_to_the_latest_material(configured_co
     assert "111111" in update.effective_message.replies[0]
 
 
+def test_parse_start_free_reads_the_free_chat_payload():
+    assert handlers.parse_start_free(("f",)) is True
+    assert handlers.parse_start_free(()) is False
+    assert handlers.parse_start_free(("m7",)) is False
+    assert handlers.parse_start_free(("ff",)) is False
+
+
+async def _start_free(config: Any, *, chat_id: int = 111111) -> Any:
+    """Send the free chat's ``/start f`` payload as one learner."""
+    update = make_update("/start f", chat_id=chat_id, chat_type=PRIVATE)
+    await handlers.start_command(update, make_context(config, args=("f",)))
+    return update
+
+
+@pytest.mark.asyncio
+async def test_start_f_opens_the_free_chat(configured_config):
+    """``/start f`` opens a talk with no material and says so in one line."""
+    init_database(configured_config)
+
+    update = await _start_free(configured_config)
+
+    talks = _talks(configured_config)
+    assert len(talks) == 1
+    assert talks[0]["material_id"] is None and talks[0]["closed_at"] is None
+    assert update.effective_message.replies == [free_talk_opened("uk")]
+
+
+@pytest.mark.asyncio
+async def test_start_f_closes_a_material_talk_and_reuses_the_same_free_chat(configured_config):
+    material_id = _posted_material(configured_config)
+    await _tap_work_button(configured_config, material_id)
+
+    await _start_free(configured_config)
+    await _start_free(configured_config)
+
+    talks = _talks(configured_config)
+    assert [row["material_id"] for row in talks] == [material_id, None]
+    assert talks[0]["closed_at"] is not None
+    assert talks[1]["closed_at"] is None
+
+
 # --------------------------------------------------------------------------- /status
 
 
@@ -865,16 +907,71 @@ def test_handle_dm_feeds_the_talk_history_back_to_the_coach(configured_config):
     assert llm.calls[1][1][-1] == {"role": "user", "content": "druga wiadomość"}
 
 
-def test_handle_dm_without_an_open_talk_asks_for_a_work_button(configured_config):
+def test_handle_dm_without_an_open_talk_starts_a_free_chat(configured_config):
+    """No open talk and no previous material: the DM opens a material-less talk."""
+    init_database(configured_config)
+    learner = configured_config.learners["ania"]
+    llm = FakeCoachLlm("Cześć! O czym chcesz porozmawiać?")
+
+    answer = handlers.handle_dm(configured_config, learner, 111111, "Cześć", llm=llm)
+
+    assert answer == "Cześć! O czym chcesz porozmawiać?"
+    talks = _talks(configured_config)
+    assert len(talks) == 1
+    assert talks[0]["material_id"] is None and talks[0]["closed_at"] is None
+    job, messages = llm.calls[0]
+    assert job == "coach"
+    assert messages[0]["role"] == "system" and "Ukrainian" in messages[0]["content"]
+    assert not any("Ukrainian → Polish" in message["content"] for message in messages)
+    assert messages[-1] == {"role": "user", "content": "Cześć"}
+    rows = _message_rows(configured_config)
+    assert [(row["direction"], row["text"]) for row in rows] == [
+        ("in", "Cześć"),
+        ("out", answer),
+    ]
+    assert all(row["talk_id"] == talks[0]["id"] for row in rows)
+    assert _streak_rows(configured_config) == []
+
+
+def test_free_chat_feeds_its_history_back_to_the_coach(configured_config):
     init_database(configured_config)
     learner = configured_config.learners["ania"]
     llm = FakeCoachLlm()
 
-    answer = handlers.handle_dm(configured_config, learner, 111111, "Cześć", llm=llm)
+    handlers.handle_dm(configured_config, learner, 111111, "pierwsza wiadomość", llm=llm)
+    handlers.handle_dm(configured_config, learner, 111111, "druga wiadomość", llm=llm)
 
-    assert answer == no_open_talk("uk")
-    assert llm.calls == []
-    assert _message_rows(configured_config) == []
+    contents = [message["content"] for message in llm.calls[1][1]]
+    assert "pierwsza wiadomość" in contents
+    assert llm.answer in contents
+    assert len(_talks(configured_config)) == 1
+    assert _streak_rows(configured_config) == []
+
+
+def test_handle_dm_closes_an_idle_free_chat_and_reopens_it_lazily(configured_config):
+    init_database(configured_config)
+    stale = (datetime.now(tz=UTC) - timedelta(minutes=90)).isoformat()
+    conn = connect(configured_config.storage.db_path)
+    try:
+        repo = MaterialsRepository(conn)
+        row = ensure_learner(conn, slug="ania", display_name="Ania")
+        talk = repo.open_free_talk(learner_id=row.id, now_iso=stale)
+    finally:
+        conn.close()
+    learner = configured_config.learners["ania"]
+    llm = FakeCoachLlm()
+
+    answer = handlers.handle_dm(configured_config, learner, 111111, "Jesteś tam?", llm=llm)
+
+    assert answer == llm.answer
+    talks = _talks(configured_config)
+    assert [row["id"] for row in talks] == [talk.id]
+    assert talks[0]["material_id"] is None and talks[0]["closed_at"] is None
+    assert [row["text"] for row in _message_rows(configured_config)] == [
+        "Jesteś tam?",
+        answer,
+    ]
+    assert _streak_rows(configured_config) == []
 
 
 def test_handle_dm_closes_an_idle_talk_lazily(configured_config):
@@ -887,7 +984,26 @@ def test_handle_dm_closes_an_idle_talk_lazily(configured_config):
 
     assert answer == no_open_talk("uk")
     assert _talk_row(configured_config, talk_id)["closed_at"] is not None
+    assert all(row["material_id"] is not None for row in _talks(configured_config))
     assert llm.calls == []
+
+
+def test_handle_dm_with_a_previous_material_talk_does_not_start_free_chat(configured_config):
+    """Ask on return: a previous material talk keeps the plain DM out of free chat."""
+    learner, material_id, talk_id = _coach_setup(configured_config)
+    conn = connect(configured_config.storage.db_path)
+    try:
+        MaterialsRepository(conn).close_talk(talk_id, now_iso=datetime.now(tz=UTC).isoformat())
+    finally:
+        conn.close()
+    llm = FakeCoachLlm()
+
+    answer = handlers.handle_dm(configured_config, learner, 111111, "Cześć", llm=llm)
+
+    assert answer == no_open_talk("uk")
+    assert llm.calls == []
+    talks = _talks(configured_config)
+    assert [row["material_id"] for row in talks] == [material_id]
 
 
 def test_handle_dm_lets_the_mode_answer_without_the_llm(configured_config, monkeypatch):

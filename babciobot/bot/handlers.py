@@ -39,6 +39,7 @@ from babciobot.bot.coaching import handle_dm, mode_for
 from babciobot.bot.status import collect_status
 from babciobot.coach.messages import (
     ask_for_reason,
+    free_talk_opened,
     pronunciation_coach,
     talk_opened,
     thank_you,
@@ -52,7 +53,12 @@ from babciobot.config import Config, LearnerConfig
 from babciobot.db.error_reports import record_error_report
 from babciobot.db.schema import connect
 from babciobot.delivery.markdown import PARSE_MODE, markdown_to_html
-from babciobot.materials.opening import OpenedTalk, open_material_talk
+from babciobot.materials.opening import (
+    OpenedFreeTalk,
+    OpenedTalk,
+    open_free_talk,
+    open_material_talk,
+)
 from babciobot.speech import (
     AudioTooLong,
     SpeechNumbers,
@@ -76,6 +82,9 @@ _GROUP_NUDGE = "Ćwiczenia robimy na priv — napisz do mnie w DM."
 
 # The Work button's deep link payload: ``?start=m<material_id>`` (delivery builds it).
 _START_MATERIAL = re.compile(r"^m(\d+)$")
+
+# The free chat's deep link payload: ``?start=f`` (the ask-on-return button and /start f).
+_START_FREE = "f"
 
 
 def is_bootstrap_mode(config: Config) -> bool:
@@ -259,6 +268,15 @@ def parse_start_material(args: Sequence[str]) -> int | None:
     return int(match.group(1)) if match is not None else None
 
 
+def parse_start_free(args: Sequence[str]) -> bool:
+    """Return True if this ``/start`` call is the free chat's ``f`` payload.
+
+    Args:
+        args: ``context.args`` of the ``/start`` command.
+    """
+    return bool(args) and str(args[0]).strip() == _START_FREE
+
+
 def open_talk_from_start(
     config: Config, learner: LearnerConfig, material_id: int
 ) -> OpenedTalk | None:
@@ -285,12 +303,34 @@ def open_talk_from_start(
         conn.close()
 
 
+def open_free_talk_from_start(config: Config, learner: LearnerConfig) -> OpenedFreeTalk:
+    """Open or reopen the learner's free chat for ``/start f`` and return it.
+
+    Synchronous on purpose: the handler runs it with :func:`asyncio.to_thread` so a locked
+    database never stalls long polling.
+
+    Args:
+        config: Loaded config holding ``storage.db_path``.
+        learner: The DM's learner, resolved from the chat id.
+    """
+    conn = connect(config.storage.db_path)
+    try:
+        return open_free_talk(
+            conn,
+            learner_slug=learner.key,
+            learner_display_name=learner.display_name,
+        )
+    finally:
+        conn.close()
+
+
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Answer ``/start`` — the Work button taps into a talk, anything else is a handshake.
 
     ``/start m<material_id>`` is the Work button (ADR 0003): it opens or reopens the talk
     for that material with no questions asked and says in one short line what the talk is
-    about. A plain ``/start`` still prints the chat id — the handshake that captures ids.
+    about. ``/start f`` opens or reopens the free chat the same way. A plain ``/start``
+    still prints the chat id — the handshake that captures ids.
     """
     config = _config_of(context)
     gated = _gate(update, config)
@@ -304,7 +344,14 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     if message is None:
         return
 
-    material_id = parse_start_material(getattr(context, "args", None) or ())
+    args = getattr(context, "args", None) or ()
+    if parse_start_free(args) and chat_type == ChatType.PRIVATE and learner is not None:
+        free_opened = await asyncio.to_thread(open_free_talk_from_start, config, learner)
+        log.info("free chat opened talk_id=%s learner=%s", free_opened.talk.id, learner.key)
+        await message.reply_text(free_talk_opened(learner.coach_language))
+        return
+
+    material_id = parse_start_material(args)
     if material_id is not None and chat_type == ChatType.PRIVATE and learner is not None:
         opened = await asyncio.to_thread(
             open_talk_from_start, config, learner, material_id
@@ -573,7 +620,9 @@ __all__ = [
     "is_bootstrap_mode",
     "mode_for",
     "on_error",
+    "open_free_talk_from_start",
     "open_talk_from_start",
+    "parse_start_free",
     "parse_start_material",
     "start_command",
     "status_command",

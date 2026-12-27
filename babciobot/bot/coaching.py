@@ -3,6 +3,8 @@
 A DM reaches the learner's one open talk (ADR 0003). The talk is closed lazily when it has
 gone quiet, the mode gets the first chance to answer without a model, and otherwise the
 coach answers with the persona plus the material's brief plus that talk's turns (ADR 0002).
+A DM with no open talk and no previous material talk opens or reopens a free chat
+(``material_id`` NULL): same persona and turns, no material brief, no streak day.
 Everything here is synchronous; the handler runs it with :func:`asyncio.to_thread` so
 long polling never waits on the model.
 """
@@ -22,7 +24,7 @@ from babciobot.db.learners import ensure_learner
 from babciobot.db.messages import recent_turns, record_message
 from babciobot.db.schema import connect
 from babciobot.llm import LLMClient, LlmClientError
-from babciobot.materials import MaterialsRepository
+from babciobot.materials import Material, MaterialsRepository
 from babciobot.modes import get_mode  # importing the package registers the shipped modes
 from babciobot.modes.base import Mode, UnknownModeError
 from babciobot.speech.models import SpeechNumbers
@@ -142,25 +144,38 @@ def handle_dm(
             )
             talk = None
         if talk is None:
-            log.info("dm without an open talk chat_id=%s learner=%s", chat_id, learner.key)
-            return no_open_talk(learner.coach_language)
+            if repo.latest_material_talk(stored_learner.id) is not None:
+                log.info(
+                    "dm without an open talk chat_id=%s learner=%s", chat_id, learner.key
+                )
+                return no_open_talk(learner.coach_language)
+            talk = repo.open_free_talk(learner_id=stored_learner.id, now_iso=now_iso)
+            log.info(
+                "dm opened free talk_id=%s chat_id=%s learner=%s",
+                talk.id,
+                chat_id,
+                learner.key,
+            )
 
-        if talk.material_id is None:
-            log.info("dm in free talk_id=%s chat_id=%s learner=%s", talk.id, chat_id, learner.key)
-            return no_open_talk(learner.coach_language)
-        material = repo.get(talk.material_id)
-        if material is None:  # the talks FK makes this impossible; log it if it happens
-            log.error("talk_id=%s points at missing material_id=%s", talk.id, talk.material_id)
-            return no_open_talk(learner.coach_language)
+        material: Material | None = None
+        if talk.material_id is not None:
+            material = repo.get(talk.material_id)
+            if material is None:  # the talks FK makes this impossible; log it if it happens
+                log.error(
+                    "talk_id=%s points at missing material_id=%s", talk.id, talk.material_id
+                )
+                return no_open_talk(learner.coach_language)
         repo.touch_talk(talk.id, now_iso=now_iso)
-        # The learner wrote in an open talk about a material, so her item for the day is
-        # finished (LAG-1209) — a drill, or any talk turn on the material. It is recorded
-        # before the answer: a model outage must not cost her the day she did the work.
-        # The table takes one row per UTC day, so this is a no-op after the first message.
-        _record_finished_day(conn, learner_id=stored_learner.id, moment=now)
+        if material is not None:
+            # The learner wrote in an open talk about a material, so her item for the day is
+            # finished (LAG-1209) — a drill, or any talk turn on the material. It is recorded
+            # before the answer: a model outage must not cost her the day she did the work.
+            # The table takes one row per UTC day, so this is a no-op after the first
+            # message. A free chat has no material, so it records no streak day.
+            _record_finished_day(conn, learner_id=stored_learner.id, moment=now)
 
-        mode = mode_for(material.mode)
-        if mode is not None:
+        mode = mode_for(material.mode) if material is not None else None
+        if material is not None and mode is not None:
             direct = mode.on_reply(talk, material, text)
             if direct is not None:
                 _store_turn(
@@ -185,7 +200,9 @@ def handle_dm(
                 return direct
 
         turns = recent_turns(conn, talk.id, limit=MAX_TURNS)
-        brief: str | None = mode.coach_brief(material) if mode is not None else None
+        brief: str | None = (
+            mode.coach_brief(material) if mode is not None and material is not None else None
+        )
         if voice is not None:
             note = _voice_brief(voice)
             brief = f"{brief}\n\n{note}" if brief else note
