@@ -217,7 +217,7 @@ def _disabled(config: Any) -> Any:
 
 
 def test_disabled_mode_exits_zero_and_touches_nothing(tmp_config: Any, capsys: Any) -> None:
-    """A mode switched off in config is a successful no-op, so the Shortcut stays quiet."""
+    """A mode switched off in config is a successful no-op, so the scheduler stays quiet."""
     store, poster = FakeStore(), FakePoster()
     code = run_mode.run(
         "template", _disabled(tmp_config), store=store, poster=poster, clock=FixedClock()
@@ -522,7 +522,7 @@ def test_failure_notice_is_one_bounded_line(tmp_config: Any, monkeypatch: Any) -
 
 
 def test_unknown_mode_exits_one_and_lists_known_modes(tmp_config: Any) -> None:
-    """A typo in the Shortcut is a visible failure naming the modes that exist."""
+    """A typo in the scheduled mode name is a visible failure listing the modes that exist."""
     store, poster = FakeStore(), FakePoster()
     code = run_mode.run("no-such-mode", tmp_config, store=store, poster=poster, clock=FixedClock())
     assert code == 1

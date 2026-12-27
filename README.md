@@ -44,7 +44,7 @@ mowa-trawa posts short telc-style drills to your Telegram group, so you practise
 
 ```mermaid
 flowchart LR
-    S["⏰ Scheduler<br/>(Apple Shortcuts)"] -->|bin/run-mode| M["🧩 Training mode<br/>flashcards · picture · heartbeat"]
+    S["⏰ Scheduler<br/>(launchd calendar jobs)"] -->|bin/run-mode| M["🧩 Training mode<br/>flashcards · picture · heartbeat"]
     M -->|writes the drill| L["🧠 LLM<br/>Ollama Cloud"]
     M -->|draws the scene| G["🎨 Gemini<br/>images"]
     M --> P["💬 Group post<br/>+ Work button"]
@@ -157,7 +157,7 @@ bin/run-mode flashcards --group <slug>                 # real post
 | Task | How | Guide |
 | --- | --- | --- |
 | Keep the bot alive (start at login, restart on crash) | launchd LaunchAgent | [`docs/launchd-service.md`](docs/launchd-service.md) |
-| Post drills on a schedule | one Apple Shortcut per mode | [`docs/scheduling-modes.md`](docs/scheduling-modes.md) |
+| Post drills on a schedule | launchd calendar jobs from `config.toml` | [`docs/scheduling-modes.md`](docs/scheduling-modes.md) |
 | Back up the database daily | `make backup` + launchd job | `make backup-plist` |
 | Run from a clean clone outside a synced folder | `bin/install-deploy-clone --dry-run` | script header |
 

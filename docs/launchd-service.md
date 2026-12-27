@@ -3,7 +3,8 @@
 The long-running Telegram bot (`scripts/run_bot.py`) runs under launchd on the Mac
 mini: it starts when the job is loaded, restarts after a crash, and writes logs to
 `logs/`. This page covers that process only. **Mode runs are not scheduled here** —
-Apple Shortcuts starts them (ADR 0001, LAG-1167).
+they have their own launchd calendar jobs rendered from `config.toml`
+(`docs/scheduling-modes.md`, ADR 0001).
 
 Files:
 
@@ -186,7 +187,6 @@ Read on `Haralds-Mac-mini` (macOS 26.5.2) on 2026-12-12. `pmset -g custom`, AC P
 | macOS updates: install | `SoftwareUpdate AutomaticallyInstallMacOSUpdates = 1` | off | ❌ **installs macOS updates by itself** — change: `sudo defaults write /Library/Preferences/com.apple.SoftwareUpdate AutomaticallyInstallMacOSUpdates -bool false`, install by hand outside learner hours |
 | auto-login | `AutoLoginUser` not in `/Library/Preferences/com.apple.loginwindow.plist` | user logged in | ❌ set in System Settings → Users & Groups → Login Options (GUI + password, Alex) |
 | Superwhisper starts at login | `com.alex.transcriber` LaunchAgent loaded and running | starts | ✅ LaunchAgent — starts with the login |
-| Shortcuts start at login | not verifiable from the CLI | starts | ☐ confirm in GUI (Alex) |
 
 Only Alex can test these, once, on the Mac mini:
 

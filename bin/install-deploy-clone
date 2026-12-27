@@ -240,8 +240,10 @@ Done. The live bot runs from $TARGET.
   Rollback:  launchctl bootout $DOMAIN/$LABEL; cp "${BACKUP:-<no backup>}" "$AGENT_PLIST"; launchctl bootstrap $DOMAIN "$AGENT_PLIST"
   Update:    commit + push in the vault clone, then re-run bin/install-deploy-clone
 
-Point every Apple Shortcuts "Run Shell Script" line at the deploy clone:
-  "$TARGET/bin/run-mode" flashcards --group <slug>
-  "$TARGET/bin/run-mode" picture --group <slug>
-  "$TARGET/bin/run-mode" heartbeat --group <slug>
+Point every scheduled mode job at the deploy clone (re-render, then bootout + bootstrap):
+  "$TARGET/.venv/bin/python" "$TARGET/scripts/render_mode_plists.py" --config "$TARGET/config.toml" --output-dir ~/Library/LaunchAgents
+  # for each com.babciobot.<mode>.<group>: launchctl bootout ...; launchctl bootstrap ...
+  "$TARGET/bin/run-mode" flashcards --group <slug> --dry-run
+  "$TARGET/bin/run-mode" picture --group <slug> --dry-run
+  "$TARGET/bin/run-mode" heartbeat --group <slug> --dry-run
 EOF

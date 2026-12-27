@@ -102,7 +102,7 @@ def make_ctx(config: Any, repo_root: Path = REPO_ROOT) -> ModeContext:
 
 
 def test_registry_exposes_flashcards() -> None:
-    """The mode ships registered under the entry-point name the Shortcut uses."""
+    """The mode ships registered under the entry-point name the scheduler uses."""
     mode = get_mode("flashcards")
     assert mode.name == "flashcards"
     assert mode.produces_material is True

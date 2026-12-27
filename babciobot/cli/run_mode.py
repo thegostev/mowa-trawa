@@ -1,4 +1,4 @@
-"""Run one mode once and exit — the stable command Apple Shortcuts calls.
+"""Run one mode once and exit — the stable command the scheduler calls.
 
 The runner is the only place a run has side effects. Material modes take one path
 (AGENTS.md): resolve the group -> load config -> exit 0 if disabled -> build -> store ->
@@ -69,7 +69,7 @@ DEFAULT_CONFIG = _REPO_ROOT / "config.toml"
 
 
 def _say(message: str) -> None:
-    """Print one timestamped line; humans and the Shortcut log read the same output."""
+    """Print one timestamped line; humans and the run-mode log read the same output."""
     print(f"[{timestamp()}] {message}", flush=True)
 
 
@@ -396,7 +396,7 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     """Parse MODE [--mode MODE] [--config PATH] [--dry-run]."""
     parser = argparse.ArgumentParser(
         prog="run-mode",
-        description="Run one learning mode once, then exit. Started by Apple Shortcuts.",
+        description="Run one learning mode once, then exit. Started by launchd or by hand.",
     )
     parser.add_argument("mode", nargs="?", help='mode to run, e.g. "template"')
     parser.add_argument("--mode", dest="mode_flag", metavar="MODE", help="alias for the positional mode")
