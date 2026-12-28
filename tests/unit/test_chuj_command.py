@@ -10,9 +10,11 @@ import threading
 from typing import Any
 
 import pytest
+from telegram.ext import CommandHandler
 
 from babciobot.bot import handlers, zart
-from babciobot.coach.messages import coach_failed
+from babciobot.bot.app import build_application
+from babciobot.coach.messages import coach_failed, help_text
 from babciobot.config import LearnerConfig
 from babciobot.delivery.markdown import markdown_to_html
 from tests.unit.test_bot import (
@@ -172,3 +174,43 @@ async def test_zart_command_ignores_an_unknown_chat(
     assert update.effective_message.replies == []
 
 
+
+
+def test_fetch_joke_closes_its_llm_client(
+    configured_config: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The handler's sync wrapper builds a client, calls the zart job, and closes it."""
+    events: list[str] = []
+
+    class FakeClient:
+        def __init__(self, config: Any) -> None:
+            events.append("open")
+
+        def close(self) -> None:
+            events.append("close")
+
+    def fake_tell(client: Any) -> zart.Joke:
+        events.append("tell")
+        return JOKE
+
+    monkeypatch.setattr(handlers, "LLMClient", FakeClient)
+    monkeypatch.setattr(handlers.zart, "tell_joke", fake_tell)
+
+    assert handlers.fetch_joke(configured_config) == JOKE
+    assert events == ["open", "tell", "close"]
+
+
+def test_application_registers_zart_and_help_text_hides_it(configured_config: Any) -> None:
+    """The command is wired into the app but stays out of /pomoc."""
+    app = build_application(configured_config, "123456:fake-token-for-tests")
+    commands = {
+        command
+        for group in app.handlers.values()
+        for handler in group
+        if isinstance(handler, CommandHandler)
+        for command in handler.commands
+    }
+    assert "zart" in commands
+    for language in ("uk", "pl", "en", "ru"):
+        assert "/zart" not in help_text(language).lower()
+        assert "/chuj" not in help_text(language).lower()
