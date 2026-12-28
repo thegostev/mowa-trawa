@@ -17,6 +17,7 @@ LINES = (help_text, talk_closed, nothing_to_close)
 def test_help_text_lists_every_visible_command_and_never_the_easter_egg(language: str) -> None:
     text = help_text(language)
     assert all(command in text for command in COMMANDS)
+    assert "/zart" not in text.lower()
     assert "/chuj" not in text.lower()
 
 

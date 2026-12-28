@@ -36,6 +36,8 @@ grading    = "deepseek-v4.1-flash"  # LAG-535 decision 2026-12-11 (adherence evi
 flashcards_generate = "deepseek-v4.1-flash"  # LAG-535 benchmark pick
 flashcards_check    = "glm-5.3-flash"  # served per /v1/models, verified 2026-12-12
 picture_scene       = "deepseek-v4.1-flash"  # LAG-1177 scene prompt writer
+# Hidden /zart easter egg (LAG-1443): one street-slang joke with a Ukrainian translation.
+zart                = "deepseek-v4.1-flash"
 
 [models.fallback]
 # Used once when the primary fails — transport error, model gone (404), or bad JSON after

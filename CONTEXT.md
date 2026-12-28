@@ -132,7 +132,7 @@ its own prompt and response schema. Logged in `llm_calls`.
 
 **Correction** - a fix to one Polish sentence, returned by the `correction` LLM job.
 
-**Learner command** - (built: `/zglos`; the others planned in LAG-1196, LAG-1197) a short
+**Learner command** - (built: `/zglos`, `/zart`; the others planned in LAG-1195, LAG-1196) a short
 Polish slash command, DM only, Latin letters only (Telegram
 does not allow `ł`, `ś`): `/dalej` next item, `/zglos <reason>` report that the bot's Polish was wrong (any
 time, in a talk or not; goes to the flagged set), `/koniec`
