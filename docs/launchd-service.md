@@ -131,8 +131,10 @@ Obsidian vault) to the plist's `ProgramArguments` and re-bootstrap.
 Restore:
 
 1. `launchctl bootout gui/$(id -u)/com.babciobot.bot` (stop the bot).
-2. `cp ~/Projects/babciobot/backups/<file>.db ~/Projects/babciobot/data/babciobot.db` and
-   delete the old `babciobot.db-wal` and `babciobot.db-shm` next to it.
+2. `cp ~/Projects/babciobot/backups/<file>.db ~/Projects/babciobot/babciobot.db` and
+   delete the old `babciobot.db-wal` and `babciobot.db-shm` next to it. That is the
+   default `[storage] db_path`; if your `config.toml` sets another path, use it
+   (`docs/storage-db.md`).
 3. `launchctl bootstrap ...` the bot again, then `/status` in the group.
 
 ## Boot and crash behaviour
