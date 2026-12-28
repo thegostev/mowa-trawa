@@ -5,14 +5,23 @@ No network: the joke job is faked and the Telegram message is a fake.
 
 from __future__ import annotations
 
+import dataclasses
+import threading
 from typing import Any
 
 import pytest
 
 from babciobot.bot import handlers, zart
 from babciobot.coach.messages import coach_failed
+from babciobot.config import LearnerConfig
 from babciobot.delivery.markdown import markdown_to_html
-from tests.unit.test_bot import PRIVATE, FakeMessage, make_context, make_update
+from tests.unit.test_bot import (
+    PRIVATE,
+    SUPERGROUP,
+    FakeMessage,
+    make_context,
+    make_update,
+)
 
 JOKE = zart.Joke(polish="Siema, co tam?", ukrainian="Привіт, як справи?")
 
@@ -78,3 +87,88 @@ async def test_zart_command_sends_the_failure_line_when_the_model_fails(
     await handlers.zart_command(update, make_context(configured_config))
 
     assert update.effective_message.replies == [coach_failed("uk")]
+
+
+@pytest.mark.asyncio
+async def test_zart_command_failure_line_uses_the_learners_coach_language(
+    configured_config: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Polish-coach learner gets the failure line in Polish."""
+    config = dataclasses.replace(
+        configured_config,
+        learners={
+            **configured_config.learners,
+            "ania": LearnerConfig(key="ania", display_name="Ania", coach_language="pl"),
+        },
+    )
+    monkeypatch.setattr(handlers, "fetch_joke", lambda config: None)
+    update = make_update("/zart", chat_id=111111, chat_type=PRIVATE)
+
+    await handlers.zart_command(update, make_context(config))
+
+    assert update.effective_message.replies == [coach_failed("pl")]
+
+
+@pytest.mark.asyncio
+async def test_zart_command_runs_the_job_off_the_event_loop(
+    configured_config: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sync LLM client must run in a worker thread, never on the event loop."""
+    seen: list[threading.Thread] = []
+
+    def fake_fetch(config: Any) -> zart.Joke:
+        seen.append(threading.current_thread())
+        return JOKE
+
+    monkeypatch.setattr(handlers, "fetch_joke", fake_fetch)
+    update = make_update("/zart", chat_id=111111, chat_type=PRIVATE)
+
+    await handlers.zart_command(update, make_context(configured_config))
+
+    assert len(seen) == 1
+    assert seen[0] is not threading.main_thread()
+
+
+@pytest.mark.asyncio
+async def test_zart_command_in_the_group_nudges_to_the_dm_without_calling_the_model(
+    configured_config: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The group gets the one-line nudge; the joke job never runs there."""
+    called = False
+
+    def fake_fetch(config: Any) -> zart.Joke:
+        nonlocal called
+        called = True
+        return JOKE
+
+    monkeypatch.setattr(handlers, "fetch_joke", fake_fetch)
+    update = make_update("/zart", chat_id=-1001234567890, chat_type=SUPERGROUP)
+
+    await handlers.zart_command(update, make_context(configured_config))
+
+    assert called is False
+    assert update.effective_message.replies
+    assert "priv" in update.effective_message.replies[0]
+
+
+@pytest.mark.asyncio
+async def test_zart_command_ignores_an_unknown_chat(
+    configured_config: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unconfigured chat is ignored silently and never reaches the model."""
+    called = False
+
+    def fake_fetch(config: Any) -> zart.Joke:
+        nonlocal called
+        called = True
+        return JOKE
+
+    monkeypatch.setattr(handlers, "fetch_joke", fake_fetch)
+    update = make_update("/zart", chat_id=987654, chat_type=PRIVATE)
+
+    await handlers.zart_command(update, make_context(configured_config))
+
+    assert called is False
+    assert update.effective_message.replies == []
+
+
