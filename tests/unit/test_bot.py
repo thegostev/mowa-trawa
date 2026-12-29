@@ -1100,6 +1100,42 @@ async def test_continue_button_opens_the_material_talk_and_answers_the_kept_dm(
     assert len(llm.calls) == 1
 
 
+@pytest.mark.asyncio
+async def test_talk_to_coach_button_opens_free_chat_and_answers_the_kept_dm(
+    configured_config, monkeypatch
+):
+    """Tapping Поговорити з тренером opens the free chat and answers the kept DM there."""
+    learner, material_id, talk_id = _coach_setup(configured_config)
+    _close_talk(configured_config, talk_id)
+    handlers.handle_dm(
+        configured_config, learner, 111111, "Co znaczy właśnie?", llm=FakeCoachLlm()
+    )
+    llm = FakeCoachLlm("Pogadajmy o tym na spokojnie.")
+
+    def fake_handle_dm(config, learner, chat_id, text, **kwargs):
+        return coaching.handle_dm(config, learner, chat_id, text, llm=llm, **kwargs)
+
+    monkeypatch.setattr(handlers, "handle_dm", fake_handle_dm)
+
+    update = await _start_free(configured_config)
+
+    assert update.effective_message.replies == [free_talk_opened("uk"), llm.answer]
+    talks = _talks(configured_config)
+    assert [row["material_id"] for row in talks] == [material_id, None]
+    assert talks[0]["closed_at"] is not None and talks[1]["closed_at"] is None
+    assert _pending_text(configured_config) is None
+    turns = _message_rows(configured_config)
+    assert all(row["talk_id"] == talks[1]["id"] for row in turns)
+    assert [(row["direction"], row["text"]) for row in turns] == [
+        ("in", "Co znaczy właśnie?"),
+        ("out", llm.answer),
+    ]
+    assert _streak_rows(configured_config) == []
+    assert not any(
+        "Ukrainian → Polish" in message["content"] for message in llm.calls[0][1]
+    )
+
+
 def test_handle_dm_lets_the_mode_answer_without_the_llm(configured_config, monkeypatch):
     learner, _, _ = _coach_setup(configured_config)
     llm = FakeCoachLlm()
