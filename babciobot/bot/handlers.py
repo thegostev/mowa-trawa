@@ -36,7 +36,12 @@ from telegram.error import BadRequest
 from telegram.ext import ContextTypes
 
 from babciobot.bot import zart
-from babciobot.bot.coaching import AskOnReturn, handle_dm, mode_for
+from babciobot.bot.coaching import (
+    AskOnReturn,
+    handle_dm,
+    mode_for,
+    take_pending_dm_text,
+)
 from babciobot.bot.status import collect_status
 from babciobot.coach.messages import (
     ask_for_reason,
@@ -354,6 +359,7 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         free_opened = await asyncio.to_thread(open_free_talk_from_start, config, learner)
         log.info("free chat opened talk_id=%s learner=%s", free_opened.talk.id, learner.key)
         await message.reply_text(free_talk_opened(learner.coach_language))
+        await _answer_pending_dm(config, learner, message, chat_id=chat_id)
         return
 
     material_id = parse_start_material(args)
@@ -383,6 +389,7 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
                 coach_language=learner.coach_language,
             )
         )
+        await _answer_pending_dm(config, learner, message, chat_id=chat_id)
         return
 
     await message.reply_text(
@@ -414,22 +421,37 @@ async def coach_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
     learner = config.learner_for_chat(chat_id) if chat_type == ChatType.PRIVATE else None
     if learner is None:
-        reply = compose_echo(
+        echo = compose_echo(
             text,
             chat_type=chat_type,
             bot_username=config.telegram.bot_username,
             reply_to_bot=_reply_to_bot(update, config.telegram.bot_username),
         )
-    else:
-        reply = await asyncio.to_thread(handle_dm, config, learner, chat_id, text)
-    if reply is None:
-        log.debug("no reply for chat_id=%s type=%s (not addressed)", chat_id, chat_type)
+        if echo is None:
+            log.debug(
+                "no reply for chat_id=%s type=%s (not addressed)", chat_id, chat_type
+            )
+            return
+        log.info("reply chat_id=%s type=%s chars=%d", chat_id, chat_type, len(text))
+        await message.reply_text(echo)
         return
+    reply = await asyncio.to_thread(handle_dm, config, learner, chat_id, text)
     log.info("reply chat_id=%s type=%s chars=%d", chat_id, chat_type, len(text))
-    if learner is None:
-        await message.reply_text(reply)
-    else:
-        await _send_coach_reply(message, reply, chat_id=chat_id)
+    await _send_dm_reply(message, reply, config=config, learner=learner, chat_id=chat_id)
+
+
+async def _answer_pending_dm(
+    config: Config, learner: LearnerConfig, message: Any, *, chat_id: int
+) -> None:
+    """Answer the DM kept for ask-on-return in the talk just opened, if any."""
+    waiting = await asyncio.to_thread(take_pending_dm_text, config, learner)
+    if waiting is None:
+        return
+    reply = await asyncio.to_thread(handle_dm, config, learner, chat_id, waiting)
+    log.info("pending dm answered chat_id=%s learner=%s", chat_id, learner.key)
+    await _send_dm_reply(
+        message, reply, config=config, learner=learner, chat_id=chat_id
+    )
 
 
 async def _send_dm_reply(
@@ -603,9 +625,11 @@ async def voice_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         reply = await asyncio.to_thread(
             handle_dm, config, learner, chat_id, transcript, voice=numbers
         )
-        await _send_coach_reply(message, reply, chat_id=chat_id)
+        await _send_dm_reply(
+            message, reply, config=config, learner=learner, chat_id=chat_id
+        )
         hint = await hint_task
-        if hint:
+        if hint and not isinstance(reply, AskOnReturn):
             # A separate message on purpose: the hint is not the coach's answer. It goes
             # through the same Markdown -> Telegram HTML path, with the same fallback.
             await _send_coach_reply(
