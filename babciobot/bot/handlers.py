@@ -30,17 +30,19 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from telegram import Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ChatType
 from telegram.error import BadRequest
 from telegram.ext import ContextTypes
 
 from babciobot.bot import zart
-from babciobot.bot.coaching import handle_dm, mode_for
+from babciobot.bot.coaching import AskOnReturn, handle_dm, mode_for
 from babciobot.bot.status import collect_status
 from babciobot.coach.messages import (
     ask_for_reason,
     coach_failed,
+    continue_talk_button,
+    free_talk_button,
     free_talk_opened,
     pronunciation_coach,
     talk_opened,
@@ -430,19 +432,82 @@ async def coach_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         await _send_coach_reply(message, reply, chat_id=chat_id)
 
 
-async def _send_coach_reply(message: Any, text: str, *, chat_id: int) -> None:
+async def _send_dm_reply(
+    message: Any,
+    reply: str | AskOnReturn,
+    *,
+    config: Config,
+    learner: LearnerConfig,
+    chat_id: int,
+) -> None:
+    """Send one coaching reply; an ask-on-return reply carries the two buttons."""
+    if isinstance(reply, AskOnReturn):
+        await _send_coach_reply(
+            message,
+            reply.text,
+            chat_id=chat_id,
+            reply_markup=_ask_on_return_keyboard(config, learner, reply),
+        )
+        return
+    await _send_coach_reply(message, reply, chat_id=chat_id)
+
+
+def _start_url(bot_username: str, payload: str) -> str:
+    """Return the bot DM deep link a button opens with ``/start <payload>``."""
+    return f"https://t.me/{bot_username.strip()}?start={payload}"
+
+
+def _ask_on_return_keyboard(
+    config: Config, learner: LearnerConfig, ask: AskOnReturn
+) -> InlineKeyboardMarkup:
+    """Build the two ask-on-return buttons: continue the latest material or free chat."""
+    language = learner.coach_language
+    username = config.telegram.bot_username
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton(
+                    continue_talk_button(
+                        material_id=ask.material_id,
+                        mode=ask.mode,
+                        coach_language=language,
+                    ),
+                    url=_start_url(username, f"m{ask.material_id}"),
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    free_talk_button(language),
+                    url=_start_url(username, _START_FREE),
+                )
+            ],
+        ]
+    )
+
+
+async def _send_coach_reply(
+    message: Any,
+    text: str,
+    *,
+    chat_id: int,
+    reply_markup: InlineKeyboardMarkup | None = None,
+) -> None:
     """Send the coach's Markdown as Telegram HTML, falling back to plain text if refused.
 
     The fallback exists because a formatting bug must never cost the learner the whole
     answer: if Telegram rejects the entities, the raw text still arrives.
     """
     try:
-        await message.reply_text(markdown_to_html(text), parse_mode=PARSE_MODE)
+        await message.reply_text(
+            markdown_to_html(text),
+            parse_mode=PARSE_MODE,
+            reply_markup=reply_markup,
+        )
     except BadRequest as exc:
         log.warning(
             "HTML reply rejected chat_id=%s (%s); sending plain text", chat_id, exc
         )
-        await message.reply_text(text)
+        await message.reply_text(text, reply_markup=reply_markup)
 
 
 def transcribe_voice(config: Config, ogg: Path, wav: Path) -> tuple[str, SpeechNumbers]:
