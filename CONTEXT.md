@@ -50,14 +50,16 @@ and closes it then, and never sends on its own. Tapping the Work button on an ol
 material again reopens that talk with its full history. There is no "latest material"
 fallback.
 
-**Free chat** - (planned, LAG-1195) a coaching talk with no material. Needs
-`talks.material_id` to become nullable (today it is NOT NULL). Until then a DM with no open
-talk gets a nudge to the Work button.
+**Free chat** - a coaching talk with no material (`material_id` NULL). A plain DM with no
+open talk and no previous material talk opens or reopens the learner's free chat; `/start f`
+opens or reopens it directly. The coach answers with the persona and that talk's turns; the
+idle and reopen rules are the same as for any talk, and it records no streak day.
 
-**Ask on return** - (planned, LAG-1195) a plain DM with no open talk, when a previous material talk exists,
-gets two buttons: "Продовжити: <material>" (reopen the latest talk) and "Поговорити з
-тренером" (free chat). Her message is kept and answered in the chosen path once she taps.
-With no previous material talk, the DM goes straight to free chat.
+**Ask on return** - (planned, LAG-1195) a plain DM with no open talk, when a previous
+material talk exists, gets two buttons: "Продовжити: <material>" (reopen the latest talk)
+and "Поговорити з тренером" (free chat). Her message is kept and answered in the chosen
+path once she taps. Today that DM gets the Work button nudge; with no previous material
+talk, the DM goes straight to free chat.
 
 **Mode** / **Training plugin** - same thing: "training plugin" is the product word, "mode"
 is the code word. A learning activity with its own script, config section and folder under
