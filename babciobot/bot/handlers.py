@@ -35,10 +35,12 @@ from telegram.constants import ChatType
 from telegram.error import BadRequest
 from telegram.ext import ContextTypes
 
+from babciobot.bot import zart
 from babciobot.bot.coaching import handle_dm, mode_for
 from babciobot.bot.status import collect_status
 from babciobot.coach.messages import (
     ask_for_reason,
+    coach_failed,
     free_talk_opened,
     pronunciation_coach,
     talk_opened,
@@ -53,6 +55,7 @@ from babciobot.config import Config, LearnerConfig
 from babciobot.db.error_reports import record_error_report
 from babciobot.db.schema import connect
 from babciobot.delivery.markdown import PARSE_MODE, markdown_to_html
+from babciobot.llm import LLMClient
 from babciobot.materials.opening import (
     OpenedFreeTalk,
     OpenedTalk,
@@ -604,6 +607,49 @@ async def zglos_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     await message.reply_text(thank_you(language))
 
 
+def fetch_joke(config: Config) -> zart.Joke | None:
+    """Ask the zart LLM job for one joke on a fresh client (blocking; run in a thread)."""
+    client = LLMClient(config)
+    try:
+        return zart.tell_joke(client)
+    finally:
+        client.close()
+
+
+def format_joke(joke: zart.Joke) -> str:
+    """Render one joke and its Ukrainian translation as coach Markdown."""
+    return f"**{joke.polish}**\n\n{joke.ukrainian}"
+
+
+async def zart_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle the hidden ``/zart`` easter egg: one street-slang joke, DM only.
+
+    The joke job is a sync LLM call, so it runs off the event loop. The group only gets
+    the one-line nudge back to the DM; a failed job gets the one-line apology.
+    """
+    config = _config_of(context)
+    gated = _gate(update, config)
+    if gated is None:
+        return
+    chat_id, chat_type = gated
+    message = update.effective_message
+    if message is None:
+        return
+    if chat_type != ChatType.PRIVATE:
+        await message.reply_text(_GROUP_NUDGE)
+        return
+
+    learner = config.learner_for_chat(chat_id)
+    language = learner.coach_language if learner else DEFAULT_COACH_LANGUAGE
+    joke = await asyncio.to_thread(fetch_joke, config)
+    if joke is None:
+        log.warning("zart job failed chat_id=%s", chat_id)
+        await message.reply_text(coach_failed(language))
+        return
+    log.info("zart joke sent chat_id=%s", chat_id)
+    await _send_coach_reply(message, format_joke(joke), chat_id=chat_id)
+
+
 async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Log any unhandled handler exception instead of letting it die silently."""
     log.exception("unhandled error while processing update: %s", context.error)
@@ -615,6 +661,8 @@ __all__ = [
     "chat_allowed",
     "coach_message",
     "compose_echo",
+    "fetch_joke",
+    "format_joke",
     "handle_dm",
     "is_addressed_to_bot",
     "is_bootstrap_mode",
@@ -629,5 +677,6 @@ __all__ = [
     "strip_bot_mention",
     "transcribe_voice",
     "voice_message",
+    "zart_command",
     "zglos_command",
 ]

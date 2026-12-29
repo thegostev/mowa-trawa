@@ -89,6 +89,8 @@ def build_application(
     app.add_handler(CommandHandler("start", handlers.start_command))
     app.add_handler(CommandHandler("status", handlers.status_command))
     app.add_handler(CommandHandler("zglos", handlers.zglos_command))
+    # Hidden easter egg: wired here, deliberately absent from /pomoc and the bot menu.
+    app.add_handler(CommandHandler("zart", handlers.zart_command))
     # Commands are excluded so an unknown /command is not echoed back as chatter.
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handlers.coach_message))
     app.add_handler(MessageHandler(filters.VOICE, handlers.voice_message))
