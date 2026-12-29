@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from babciobot.coach.exam import days_left
@@ -22,6 +23,7 @@ from babciobot.coach.talk import is_idle
 from babciobot.config import Config, LearnerConfig
 from babciobot.db.learners import ensure_learner
 from babciobot.db.messages import recent_turns, record_message
+from babciobot.db.pending import take_pending_dm
 from babciobot.db.schema import connect
 from babciobot.llm import LLMClient, LlmClientError
 from babciobot.materials import Material, MaterialsRepository
@@ -34,6 +36,15 @@ log = logging.getLogger(__name__)
 
 #: How many earlier messages of the talk the coach sees.
 MAX_TURNS = 20
+
+@dataclass(frozen=True)
+class AskOnReturn:
+    """A plain DM kept until the learner picks a talk for it (ADR 0003)."""
+
+    text: str
+    material_id: int
+    mode: str
+
 
 
 def mode_for(mode_name: str) -> Mode | None:
@@ -77,6 +88,16 @@ def _voice_brief(voice: SpeechNumbers) -> str:
         f"{voice.coach_note()}. Give feedback on content, pace and fluency; "
         "do not score pronunciation."
     )
+
+
+def take_pending_dm_text(config: Config, learner: LearnerConfig) -> str | None:
+    """Take the learner's waiting ask-on-return DM and return its text, or None."""
+    conn = connect(config.storage.db_path)
+    try:
+        pending = take_pending_dm(conn, learner.key)
+    finally:
+        conn.close()
+    return pending.text if pending is not None else None
 
 
 def _record_finished_day(
