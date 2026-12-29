@@ -27,6 +27,7 @@ from babciobot.coach.messages import (
     coach_failed,
     free_talk_opened,
     pronunciation_coach,
+    talk_opened,
     voice_busy,
     voice_too_long,
 )
@@ -51,10 +52,12 @@ class FakeMessage:
         self.reply_to_message = reply_to_message
         self.replies: list[str] = []
         self.parse_modes: list[str | None] = []
+        self.reply_markups: list[Any] = []
 
     async def reply_text(self, text: str, **kwargs: Any) -> None:
         self.replies.append(text)
         self.parse_modes.append(kwargs.get("parse_mode"))
+        self.reply_markups.append(kwargs.get("reply_markup"))
 
 
 def make_update(text: str, *, chat_id: int, chat_type: str, reply_to_bot: bool = False) -> Any:
@@ -1034,6 +1037,67 @@ def test_handle_dm_with_a_previous_material_talk_keeps_the_dm_for_ask_on_return(
     assert [row["material_id"] for row in talks] == [material_id]
     assert _pending_text(configured_config) == "Cześć"
     assert _message_rows(configured_config) == []
+
+
+@pytest.mark.asyncio
+async def test_ask_on_return_dm_replies_with_two_buttons(configured_config):
+    """No open talk but a previous material talk: keep the DM and ask where to answer."""
+    _, material_id, talk_id = _coach_setup(configured_config)
+    _close_talk(configured_config, talk_id)
+    update = make_update("Cześć", chat_id=111111, chat_type=PRIVATE)
+
+    await handlers.coach_message(update, make_context(configured_config))
+
+    message = update.effective_message
+    assert message.replies == [ask_on_return("uk")]
+    markup = message.reply_markups[0]
+    buttons = [button for row in markup.inline_keyboard for button in row]
+    assert [button.text for button in buttons] == [
+        f"Продовжити: #{material_id} — флешкартки",
+        "Поговорити з тренером",
+    ]
+    assert f"start=m{material_id}" in buttons[0].url
+    assert buttons[1].url == "https://t.me/babciobot?start=f"
+    assert _pending_text(configured_config) == "Cześć"
+    assert _message_rows(configured_config) == []
+
+
+@pytest.mark.asyncio
+async def test_continue_button_opens_the_material_talk_and_answers_the_kept_dm(
+    configured_config, monkeypatch
+):
+    """Tapping Продовжити reopens the latest material talk and answers the kept DM there."""
+    learner, material_id, talk_id = _coach_setup(configured_config)
+    _close_talk(configured_config, talk_id)
+    handlers.handle_dm(
+        configured_config, learner, 111111, "Co znaczy właśnie?", llm=FakeCoachLlm()
+    )
+    llm = FakeCoachLlm("To znaczy 'dokładnie'.")
+
+    def fake_handle_dm(config, learner, chat_id, text, **kwargs):
+        return coaching.handle_dm(config, learner, chat_id, text, llm=llm, **kwargs)
+
+    monkeypatch.setattr(handlers, "handle_dm", fake_handle_dm)
+
+    update = await _tap_work_button(configured_config, material_id)
+
+    opened = talk_opened(
+        material_id=material_id, mode="flashcards", coach_language="uk"
+    )
+    assert update.effective_message.replies == [opened, "To znaczy 'dokładnie'."]
+    talks = _talks(configured_config)
+    assert [(row["id"], row["closed_at"]) for row in talks] == [(talk_id, None)]
+    assert _pending_text(configured_config) is None
+    turns = _message_rows(configured_config)
+    assert [(row["direction"], row["text"], row["talk_id"]) for row in turns] == [
+        ("in", "Co znaczy właśnie?", talk_id),
+        ("out", "To znaczy 'dokładnie'.", talk_id),
+    ]
+    assert llm.calls[0][1][-1] == {"role": "user", "content": "Co znaczy właśnie?"}
+
+    repeat = await _tap_work_button(configured_config, material_id)
+    assert repeat.effective_message.replies == [opened]
+    assert len(llm.calls) == 1
 
 
 def test_handle_dm_lets_the_mode_answer_without_the_llm(configured_config, monkeypatch):
