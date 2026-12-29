@@ -17,13 +17,13 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from babciobot.coach.exam import days_left
-from babciobot.coach.messages import coach_failed, no_open_talk
+from babciobot.coach.messages import ask_on_return, coach_failed, no_open_talk
 from babciobot.coach.reply import reply as coach_reply
 from babciobot.coach.talk import is_idle
 from babciobot.config import Config, LearnerConfig
 from babciobot.db.learners import ensure_learner
 from babciobot.db.messages import recent_turns, record_message
-from babciobot.db.pending import take_pending_dm
+from babciobot.db.pending import save_pending_dm, take_pending_dm
 from babciobot.db.schema import connect
 from babciobot.llm import LLMClient, LlmClientError
 from babciobot.materials import Material, MaterialsRepository
@@ -37,6 +37,7 @@ log = logging.getLogger(__name__)
 #: How many earlier messages of the talk the coach sees.
 MAX_TURNS = 20
 
+
 @dataclass(frozen=True)
 class AskOnReturn:
     """A plain DM kept until the learner picks a talk for it (ADR 0003)."""
@@ -44,7 +45,6 @@ class AskOnReturn:
     text: str
     material_id: int
     mode: str
-
 
 
 def mode_for(mode_name: str) -> Mode | None:
@@ -127,12 +127,14 @@ def handle_dm(
     *,
     llm: LLMClient | None = None,
     voice: SpeechNumbers | None = None,
-) -> str:
+) -> str | AskOnReturn:
     """Answer one DM in the learner's open coaching talk and return the reply.
 
     Order (ADR 0002): the open talk is found (or lazily closed when idle), the mode gets
     the first chance to answer without a model, and otherwise the coach answers. Every
-    turn is written to ``messages``; the LLM client writes ``llm_calls`` itself.
+    turn is written to ``messages``; the LLM client writes ``llm_calls`` itself. A DM with
+    no open talk but a previous material talk is kept as a pending DM and returns
+    :class:`AskOnReturn` instead of an answer (ADR 0003).
 
     Args:
         config: Loaded config.
@@ -165,11 +167,37 @@ def handle_dm(
             )
             talk = None
         if talk is None:
-            if repo.latest_material_talk(stored_learner.id) is not None:
-                log.info(
-                    "dm without an open talk chat_id=%s learner=%s", chat_id, learner.key
+            latest = repo.latest_material_talk(stored_learner.id)
+            if latest is not None:
+                material_for_button = (
+                    repo.get(latest.material_id)
+                    if latest.material_id is not None
+                    else None
                 )
-                return no_open_talk(learner.coach_language)
+                if material_for_button is None:
+                    log.error(
+                        "latest material talk_id=%s points at missing material_id=%s",
+                        latest.id,
+                        latest.material_id,
+                    )
+                    return no_open_talk(learner.coach_language)
+                save_pending_dm(
+                    conn,
+                    learner_slug=learner.key,
+                    text=text,
+                    now_iso=now_iso,
+                )
+                log.info(
+                    "ask on return chat_id=%s learner=%s material_id=%s",
+                    chat_id,
+                    learner.key,
+                    material_for_button.id,
+                )
+                return AskOnReturn(
+                    text=ask_on_return(learner.coach_language),
+                    material_id=material_for_button.id,
+                    mode=material_for_button.mode,
+                )
             talk = repo.open_free_talk(learner_id=stored_learner.id, now_iso=now_iso)
             log.info(
                 "dm opened free talk_id=%s chat_id=%s learner=%s",

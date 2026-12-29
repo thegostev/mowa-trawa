@@ -23,15 +23,16 @@ from babciobot.bot.healthcheck import LivenessBot
 from babciobot.bot.logging_setup import configure_logging
 from babciobot.bot.status import check_database, collect_status
 from babciobot.coach.messages import (
+    ask_on_return,
     coach_failed,
     free_talk_opened,
-    no_open_talk,
     pronunciation_coach,
     voice_busy,
     voice_too_long,
 )
 from babciobot.db import SCHEMA_VERSION, connect, schema_version
 from babciobot.db.learners import ensure_learner
+from babciobot.db.pending import PENDING_DM_KEY_PREFIX
 from babciobot.delivery.markdown import markdown_to_html
 from babciobot.llm import LlmClientError
 from babciobot.materials import MaterialsRepository
@@ -974,36 +975,65 @@ def test_handle_dm_closes_an_idle_free_chat_and_reopens_it_lazily(configured_con
     assert _streak_rows(configured_config) == []
 
 
-def test_handle_dm_closes_an_idle_talk_lazily(configured_config):
-    """Nothing runs at the mark; the next message sees the talk is stale and closes it."""
+def _pending_text(config: Any, slug: str = "ania") -> str | None:
+    """Return the learner's waiting DM text from the runtime config table, or None."""
+    conn = connect(config.storage.db_path)
+    try:
+        row = conn.execute(
+            "SELECT value FROM config WHERE key = ?",
+            (f"{PENDING_DM_KEY_PREFIX}{slug}",),
+        ).fetchone()
+    finally:
+        conn.close()
+    return row["value"] if row is not None else None
+
+
+def _close_talk(config: Any, talk_id: int) -> None:
+    """Close one talk as if the learner had left it."""
+    conn = connect(config.storage.db_path)
+    try:
+        MaterialsRepository(conn).close_talk(
+            talk_id, now_iso=datetime.now(tz=UTC).isoformat()
+        )
+    finally:
+        conn.close()
+
+
+def test_handle_dm_closes_an_idle_talk_lazily_and_keeps_the_dm(configured_config):
+    """Nothing runs at the mark; the next message closes it and asks where to answer."""
     stale = (datetime.now(tz=UTC) - timedelta(minutes=90)).isoformat()
-    learner, _, talk_id = _coach_setup(configured_config, last_active=stale)
+    learner, material_id, talk_id = _coach_setup(configured_config, last_active=stale)
     llm = FakeCoachLlm()
 
     answer = handlers.handle_dm(configured_config, learner, 111111, "Jesteś tam?", llm=llm)
 
-    assert answer == no_open_talk("uk")
+    assert answer == coaching.AskOnReturn(
+        text=ask_on_return("uk"), material_id=material_id, mode="flashcards"
+    )
     assert _talk_row(configured_config, talk_id)["closed_at"] is not None
     assert all(row["material_id"] is not None for row in _talks(configured_config))
+    assert _pending_text(configured_config) == "Jesteś tam?"
     assert llm.calls == []
 
 
-def test_handle_dm_with_a_previous_material_talk_does_not_start_free_chat(configured_config):
+def test_handle_dm_with_a_previous_material_talk_keeps_the_dm_for_ask_on_return(
+    configured_config,
+):
     """Ask on return: a previous material talk keeps the plain DM out of free chat."""
     learner, material_id, talk_id = _coach_setup(configured_config)
-    conn = connect(configured_config.storage.db_path)
-    try:
-        MaterialsRepository(conn).close_talk(talk_id, now_iso=datetime.now(tz=UTC).isoformat())
-    finally:
-        conn.close()
+    _close_talk(configured_config, talk_id)
     llm = FakeCoachLlm()
 
     answer = handlers.handle_dm(configured_config, learner, 111111, "Cześć", llm=llm)
 
-    assert answer == no_open_talk("uk")
+    assert answer == coaching.AskOnReturn(
+        text=ask_on_return("uk"), material_id=material_id, mode="flashcards"
+    )
     assert llm.calls == []
     talks = _talks(configured_config)
     assert [row["material_id"] for row in talks] == [material_id]
+    assert _pending_text(configured_config) == "Cześć"
+    assert _message_rows(configured_config) == []
 
 
 def test_handle_dm_lets_the_mode_answer_without_the_llm(configured_config, monkeypatch):
