@@ -41,6 +41,7 @@ from babciobot.bot.coaching import (
     close_open_talk,
     handle_dm,
     mode_for,
+    open_material_talk_for,
     take_pending_dm_text,
 )
 from babciobot.bot.status import collect_status
@@ -51,6 +52,7 @@ from babciobot.coach.messages import (
     free_talk_button,
     free_talk_opened,
     help_text,
+    no_open_talk,
     nothing_to_close,
     pronunciation_coach,
     talk_closed,
@@ -765,6 +767,31 @@ async def _dm_command_target(
     learner = config.learner_for_chat(chat_id)
     language = learner.coach_language if learner else DEFAULT_COACH_LANGUAGE
     return config, chat_id, message, learner, language
+
+
+async def dalej_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle ``/dalej``: forward the next-item command to the open material talk, DM only.
+
+    The open talk must be a fresh talk about a material; an idle talk closes lazily and a
+    free talk or no talk at all gets the Work-button line. The command goes through
+    :func:`handle_dm` so the mode's ``on_reply`` answers first, as any other DM would.
+    """
+    target = await _dm_command_target(update, context)
+    if target is None:
+        return
+    config, chat_id, message, learner, language = target
+    if learner is None:
+        log.info("dalej without a registered learner chat_id=%s", chat_id)
+        await message.reply_text(no_open_talk(language))
+        return
+    talk = await asyncio.to_thread(open_material_talk_for, config, learner)
+    if talk is None:
+        log.info("dalej without an open material talk chat_id=%s learner=%s", chat_id, learner.key)
+        await message.reply_text(no_open_talk(language))
+        return
+    reply = await asyncio.to_thread(handle_dm, config, learner, chat_id, "/dalej")
+    log.info("dalej forwarded chat_id=%s learner=%s talk_id=%s", chat_id, learner.key, talk.id)
+    await _send_dm_reply(message, reply, config=config, learner=learner, chat_id=chat_id)
 
 
 async def koniec_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

@@ -89,6 +89,7 @@ def build_application(
     app.add_handler(CommandHandler("start", handlers.start_command))
     app.add_handler(CommandHandler("status", handlers.status_command))
     app.add_handler(CommandHandler("zglos", handlers.zglos_command))
+    app.add_handler(CommandHandler("dalej", handlers.dalej_command))
     app.add_handler(CommandHandler("koniec", handlers.koniec_command))
     app.add_handler(CommandHandler("pomoc", handlers.pomoc_command))
     # Hidden easter egg: wired here, deliberately absent from /pomoc and the bot menu.

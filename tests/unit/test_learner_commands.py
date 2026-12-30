@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from babciobot.bot import handlers
+from babciobot.bot import coaching, handlers
 from babciobot.coach.messages import help_text, nothing_to_close, talk_closed
 from babciobot.config import LearnerConfig
 from babciobot.db import connect, init_db
@@ -19,6 +19,24 @@ from babciobot.materials import MaterialsRepository
 from tests.unit.test_bot import PRIVATE, SUPERGROUP, make_context, make_update
 
 NOW = "2026-12-11T09:00:00+00:00"
+ANSWER = "Наступна картка: Вона любить спорт."
+
+
+class StubMode:
+    """A mode whose ``on_reply`` records the forwarded command and answers without the LLM."""
+
+    def __init__(self) -> None:
+        """Start with an empty call log."""
+        self.seen: list[tuple[int, int, str]] = []
+
+    def on_reply(self, talk: Any, material: Any, text: str) -> str | None:
+        """Record the command and answer it."""
+        self.seen.append((talk.id, material.id, text))
+        return ANSWER
+
+    def coach_brief(self, material: Any) -> str:
+        """No material brief for the command test."""
+        return ""
 
 
 def _seed(
@@ -127,3 +145,20 @@ async def test_group_command_nudges_and_touches_no_talk(
     await getattr(handlers, f"{command}_command")(update, make_context(configured_config))
     assert "priv" in update.effective_message.replies[0]
     assert _rows(configured_config, "SELECT closed_at FROM talks")[0]["closed_at"] is None
+
+
+@pytest.mark.asyncio
+async def test_dalej_forwards_the_command_to_the_open_talks_mode(
+    configured_config: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``/dalej`` reaches the open talk's mode through ``handle_dm`` and stores the turn."""
+    material_id, talk_id = _seed(configured_config)
+    mode = StubMode()
+    monkeypatch.setattr(coaching, "mode_for", lambda name: mode)
+    update = make_update("/dalej", chat_id=111111, chat_type=PRIVATE)
+    await handlers.dalej_command(update, make_context(configured_config))
+    assert mode.seen == [(talk_id, material_id, "/dalej")]
+    assert update.effective_message.replies == [ANSWER]
+    assert update.effective_message.parse_modes == ["HTML"]
+    rows = _rows(configured_config, "SELECT direction, text FROM messages ORDER BY id")
+    assert [(r["direction"], r["text"]) for r in rows] == [("in", "/dalej"), ("out", ANSWER)]
