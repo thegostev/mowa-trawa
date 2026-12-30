@@ -3,18 +3,20 @@
 from __future__ import annotations
 
 import dataclasses
+import sqlite3
+import threading
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 
 from babciobot.bot import handlers
-from babciobot.coach.messages import help_text, talk_closed
+from babciobot.coach.messages import help_text, nothing_to_close, talk_closed
 from babciobot.config import LearnerConfig
 from babciobot.db import connect, init_db
 from babciobot.db.learners import ensure_learner
 from babciobot.materials import MaterialsRepository
-from tests.unit.test_bot import PRIVATE, make_context, make_update
+from tests.unit.test_bot import PRIVATE, SUPERGROUP, make_context, make_update
 
 NOW = "2026-12-11T09:00:00+00:00"
 
@@ -39,6 +41,15 @@ def _seed(
             if closed:
                 repo.close_talk(talk_id, now_iso=NOW)
         return material_id, talk_id
+    finally:
+        conn.close()
+
+
+def _rows(config: Any, sql: str) -> list[sqlite3.Row]:
+    """Run one read-only query on the temp database."""
+    conn = connect(config.storage.db_path)
+    try:
+        return conn.execute(sql).fetchall()
     finally:
         conn.close()
 
@@ -74,3 +85,45 @@ async def test_koniec_closes_the_open_talk_now(configured_config: Any) -> None:
         conn.close()
     assert row is not None and row["id"] == talk_id and row["closed_at"] is not None
     assert update.effective_message.replies == [talk_closed("uk")]
+
+
+@pytest.mark.asyncio
+async def test_koniec_with_no_open_talk_says_nothing_to_close(configured_config: Any) -> None:
+    """With no open talk the learner gets ``nothing_to_close`` and the row is unchanged."""
+    _seed(configured_config, closed=True)
+    before = _rows(configured_config, "SELECT closed_at FROM talks")[0]["closed_at"]
+    update = make_update("/koniec", chat_id=111111, chat_type=PRIVATE)
+    await handlers.koniec_command(update, make_context(_polish_config(configured_config)))
+    assert _rows(configured_config, "SELECT closed_at FROM talks")[0]["closed_at"] == before
+    assert update.effective_message.replies == [nothing_to_close("pl")]
+
+
+@pytest.mark.asyncio
+async def test_koniec_runs_the_sync_close_off_the_event_loop(
+    configured_config: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sync close helper runs in a worker thread, never on the event loop."""
+    seen: list[int] = []
+
+    def fake_close(config: Any, learner: Any) -> bool:
+        seen.append(threading.get_ident())
+        return True
+
+    monkeypatch.setattr(handlers, "close_open_talk", fake_close)
+    update = make_update("/koniec", chat_id=111111, chat_type=PRIVATE)
+    await handlers.koniec_command(update, make_context(configured_config))
+    assert len(seen) == 1 and seen[0] != threading.get_ident()
+    assert update.effective_message.replies == [talk_closed("uk")]
+
+
+@pytest.mark.parametrize("command", ["koniec", "pomoc"])
+@pytest.mark.asyncio
+async def test_group_command_nudges_and_touches_no_talk(
+    configured_config: Any, command: str
+) -> None:
+    """A group command gets the one-line nudge; no talk is closed."""
+    _seed(configured_config)
+    update = make_update(f"/{command}", chat_id=-1001234567890, chat_type=SUPERGROUP)
+    await getattr(handlers, f"{command}_command")(update, make_context(configured_config))
+    assert "priv" in update.effective_message.replies[0]
+    assert _rows(configured_config, "SELECT closed_at FROM talks")[0]["closed_at"] is None
