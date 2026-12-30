@@ -33,8 +33,8 @@ the convention `babciobot/llm/logging.py` established.
 
 ## Schema versioning: `PRAGMA user_version` + ordered migrations
 
-The version is stamped in `PRAGMA user_version` (currently `6` — `streak_days` arrived with
-the daily streak for LAG-1209). `init_db` **refuses a database stamped higher** than the code knows,
+The version is stamped in `PRAGMA user_version` (currently `7` — `talks.material_id` became
+nullable for free chat, LAG-1195 and ADR 0003). `init_db` **refuses a database stamped higher** than the code knows,
 because continuing would corrupt what newer code wrote. A **lower** stamp is upgraded by
 `babciobot/db/migrations.py`: `MIGRATIONS[n]` holds the statements from version `n` to
 `n + 1`, and `init_db` runs every step above the stamped version, the normal DDL and the
@@ -52,8 +52,10 @@ A lower stamp with **no path** (a missing step) is refused, because
   then compares columns, indexes and foreign keys table by table. Editing a table in
   `schema.py` without a step fails it. Never edit the v3 snapshot.
 - Steps that exist: `3 -> 4` (create `error_reports` and its two indexes; additive),
-  `4 -> 5` (add `materials.group_slug`, defaulting old rows to `''`; additive) and
-  `5 -> 6` (create `streak_days`; additive, nothing is backfilled).
+  `4 -> 5` (add `materials.group_slug`, defaulting old rows to `''`; additive),
+  `5 -> 6` (create `streak_days`; additive, nothing is backfilled) and `6 -> 7`
+  (rebuild `talks` so `material_id` is nullable and add `ux_talks_open_free`; existing
+  talk ids, links and columns are copied unchanged).
 - The forward guard stays: a stale copy of the bot (an old launchd job that did not get
   restarted) refuses to write to a database a newer version created.
 
@@ -117,27 +119,37 @@ message id, `mark_failed` records a give-up so it is not retried blindly.
 CREATE TABLE IF NOT EXISTS talks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     learner_id INTEGER NOT NULL REFERENCES learners(id) ON DELETE CASCADE,
-    material_id INTEGER NOT NULL REFERENCES materials(id) ON DELETE CASCADE,
+    material_id INTEGER REFERENCES materials(id) ON DELETE CASCADE, -- NULL = free chat
     started_at TEXT NOT NULL,           -- when the learner opened the talk
     last_active_at TEXT NOT NULL,       -- last turn or Work button tap
     closed_at TEXT                      -- NULL while the talk is active
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_talks_open
     ON talks(learner_id, material_id) WHERE closed_at IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_talks_open_free
+    ON talks(learner_id) WHERE closed_at IS NULL AND material_id IS NULL;
 CREATE INDEX IF NOT EXISTS ix_talks_learner_activity
     ON talks(learner_id, last_active_at DESC);
 ```
 
-One learner talking about one training material in a private chat. This is the object the
-old `sessions` table was reaching for, cut down to what a conversation needs: who, about
-what, when it started, when it was last active, and whether it is closed. There is no
-scheduled slot, no timeout sweep, no missed-occurrence state.
+One learner talking about one training material, or a free chat with no material
+(`material_id` NULL), in a private chat. This is the object the old `sessions` table was
+reaching for, cut down to what a conversation needs: who, about what, when it started,
+when it was last active, and whether it is closed. There is no scheduled slot, no timeout
+sweep, no missed-occurrence state.
 
 The partial unique index keeps the Work button harmless: a learner/material pair cannot
 have two open talks, and `open_talk` reopens the closed one instead of adding a row, so
-its history survives (ADR 0003). `ON DELETE CASCADE` means a
-deleted learner or material takes its talks with it, which is right — a talk has no
-meaning without both.
+its history survives (ADR 0003). `ux_talks_open_free` is the matching guard for free
+chat: a learner has at most one open talk with `material_id` NULL, and
+`open_free_talk` reopens the closed one. `ON DELETE CASCADE` means a deleted learner or
+material takes its talks with it, which is right — a material talk has no meaning without
+both, and a free chat goes with its learner.
+
+Schema v7 made `material_id` nullable (the 6→7 step rebuilds the table, since SQLite
+cannot drop `NOT NULL` in place) and added `ux_talks_open_free`. The waiting DM for ask on
+return is not a table: it is one `config` row per learner, under the key
+`pending_dm:<slug>` (`babciobot/db/pending.py`).
 
 ## `error_reports`
 
