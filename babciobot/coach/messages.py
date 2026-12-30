@@ -38,6 +38,27 @@ _FREE_TALK_OPENED: dict[str, str] = {
     "ru": "Разговариваем с тренером. О чём хочешь поговорить?",
 }
 
+_ASK_ON_RETURN: dict[str, str] = {
+    "uk": "Куди надіслати твоє повідомлення?",
+    "pl": "Gdzie wysłać twoją wiadomość?",
+    "en": "Where should I send your message?",
+    "ru": "Куда отправить твоё сообщение?",
+}
+
+_CONTINUE_BUTTON: dict[str, str] = {
+    "uk": "Продовжити: #{material_id} — {label}",
+    "pl": "Kontynuuj: #{material_id} — {label}",
+    "en": "Continue: #{material_id} — {label}",
+    "ru": "Продолжить: #{material_id} — {label}",
+}
+
+_FREE_TALK_BUTTON: dict[str, str] = {
+    "uk": "Поговорити з тренером",
+    "pl": "Porozmawiać z trenerem",
+    "en": "Talk to the coach",
+    "ru": "Поговорить с тренером",
+}
+
 _UNKNOWN_MATERIAL: dict[str, str] = {
     "uk": "Не бачу такого матеріалу — відкрий його кнопкою «Заряджай» у групі.",
     "pl": "Nie widzę takiego materiału — otwórz go przyciskiem «Заряджай» w grupie.",
@@ -198,6 +219,26 @@ def unknown_material(coach_language: str = DEFAULT_COACH_LANGUAGE) -> str:
 def free_talk_opened(coach_language: str = DEFAULT_COACH_LANGUAGE) -> str:
     """Return the one short line confirming ``/start f`` opened the free chat."""
     return _line(_FREE_TALK_OPENED, coach_language)
+
+
+def ask_on_return(coach_language: str = DEFAULT_COACH_LANGUAGE) -> str:
+    """Return the prompt asking where to answer a DM kept for ask-on-return."""
+    return _line(_ASK_ON_RETURN, coach_language)
+
+
+def continue_talk_button(
+    *, material_id: int, mode: str, coach_language: str = DEFAULT_COACH_LANGUAGE
+) -> str:
+    """Return the ask-on-return button label that reopens the latest material talk."""
+    template = _line(_CONTINUE_BUTTON, coach_language)
+    return template.format(
+        material_id=material_id, label=_mode_label(mode, coach_language)
+    )
+
+
+def free_talk_button(coach_language: str = DEFAULT_COACH_LANGUAGE) -> str:
+    """Return the ask-on-return button label that opens the free chat."""
+    return _line(_FREE_TALK_BUTTON, coach_language)
 
 
 def no_open_talk(coach_language: str = DEFAULT_COACH_LANGUAGE) -> str:

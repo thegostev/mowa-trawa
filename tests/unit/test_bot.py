@@ -23,15 +23,17 @@ from babciobot.bot.healthcheck import LivenessBot
 from babciobot.bot.logging_setup import configure_logging
 from babciobot.bot.status import check_database, collect_status
 from babciobot.coach.messages import (
+    ask_on_return,
     coach_failed,
     free_talk_opened,
-    no_open_talk,
     pronunciation_coach,
+    talk_opened,
     voice_busy,
     voice_too_long,
 )
 from babciobot.db import SCHEMA_VERSION, connect, schema_version
 from babciobot.db.learners import ensure_learner
+from babciobot.db.pending import PENDING_DM_KEY_PREFIX
 from babciobot.delivery.markdown import markdown_to_html
 from babciobot.llm import LlmClientError
 from babciobot.materials import MaterialsRepository
@@ -50,10 +52,12 @@ class FakeMessage:
         self.reply_to_message = reply_to_message
         self.replies: list[str] = []
         self.parse_modes: list[str | None] = []
+        self.reply_markups: list[Any] = []
 
     async def reply_text(self, text: str, **kwargs: Any) -> None:
         self.replies.append(text)
         self.parse_modes.append(kwargs.get("parse_mode"))
+        self.reply_markups.append(kwargs.get("reply_markup"))
 
 
 def make_update(text: str, *, chat_id: int, chat_type: str, reply_to_bot: bool = False) -> Any:
@@ -974,36 +978,162 @@ def test_handle_dm_closes_an_idle_free_chat_and_reopens_it_lazily(configured_con
     assert _streak_rows(configured_config) == []
 
 
-def test_handle_dm_closes_an_idle_talk_lazily(configured_config):
-    """Nothing runs at the mark; the next message sees the talk is stale and closes it."""
+def _pending_text(config: Any, slug: str = "ania") -> str | None:
+    """Return the learner's waiting DM text from the runtime config table, or None."""
+    conn = connect(config.storage.db_path)
+    try:
+        row = conn.execute(
+            "SELECT value FROM config WHERE key = ?",
+            (f"{PENDING_DM_KEY_PREFIX}{slug}",),
+        ).fetchone()
+    finally:
+        conn.close()
+    return row["value"] if row is not None else None
+
+
+def _close_talk(config: Any, talk_id: int) -> None:
+    """Close one talk as if the learner had left it."""
+    conn = connect(config.storage.db_path)
+    try:
+        MaterialsRepository(conn).close_talk(
+            talk_id, now_iso=datetime.now(tz=UTC).isoformat()
+        )
+    finally:
+        conn.close()
+
+
+def test_handle_dm_closes_an_idle_talk_lazily_and_keeps_the_dm(configured_config):
+    """Nothing runs at the mark; the next message closes it and asks where to answer."""
     stale = (datetime.now(tz=UTC) - timedelta(minutes=90)).isoformat()
-    learner, _, talk_id = _coach_setup(configured_config, last_active=stale)
+    learner, material_id, talk_id = _coach_setup(configured_config, last_active=stale)
     llm = FakeCoachLlm()
 
     answer = handlers.handle_dm(configured_config, learner, 111111, "Jesteś tam?", llm=llm)
 
-    assert answer == no_open_talk("uk")
+    assert answer == coaching.AskOnReturn(
+        text=ask_on_return("uk"), material_id=material_id, mode="flashcards"
+    )
     assert _talk_row(configured_config, talk_id)["closed_at"] is not None
     assert all(row["material_id"] is not None for row in _talks(configured_config))
+    assert _pending_text(configured_config) == "Jesteś tam?"
     assert llm.calls == []
 
 
-def test_handle_dm_with_a_previous_material_talk_does_not_start_free_chat(configured_config):
+def test_handle_dm_with_a_previous_material_talk_keeps_the_dm_for_ask_on_return(
+    configured_config,
+):
     """Ask on return: a previous material talk keeps the plain DM out of free chat."""
     learner, material_id, talk_id = _coach_setup(configured_config)
-    conn = connect(configured_config.storage.db_path)
-    try:
-        MaterialsRepository(conn).close_talk(talk_id, now_iso=datetime.now(tz=UTC).isoformat())
-    finally:
-        conn.close()
+    _close_talk(configured_config, talk_id)
     llm = FakeCoachLlm()
 
     answer = handlers.handle_dm(configured_config, learner, 111111, "Cześć", llm=llm)
 
-    assert answer == no_open_talk("uk")
+    assert answer == coaching.AskOnReturn(
+        text=ask_on_return("uk"), material_id=material_id, mode="flashcards"
+    )
     assert llm.calls == []
     talks = _talks(configured_config)
     assert [row["material_id"] for row in talks] == [material_id]
+    assert _pending_text(configured_config) == "Cześć"
+    assert _message_rows(configured_config) == []
+
+
+@pytest.mark.asyncio
+async def test_ask_on_return_dm_replies_with_two_buttons(configured_config):
+    """No open talk but a previous material talk: keep the DM and ask where to answer."""
+    _, material_id, talk_id = _coach_setup(configured_config)
+    _close_talk(configured_config, talk_id)
+    update = make_update("Cześć", chat_id=111111, chat_type=PRIVATE)
+
+    await handlers.coach_message(update, make_context(configured_config))
+
+    message = update.effective_message
+    assert message.replies == [ask_on_return("uk")]
+    markup = message.reply_markups[0]
+    buttons = [button for row in markup.inline_keyboard for button in row]
+    assert [button.text for button in buttons] == [
+        f"Продовжити: #{material_id} — флешкартки",
+        "Поговорити з тренером",
+    ]
+    assert f"start=m{material_id}" in buttons[0].url
+    assert buttons[1].url == "https://t.me/babciobot?start=f"
+    assert _pending_text(configured_config) == "Cześć"
+    assert _message_rows(configured_config) == []
+
+
+@pytest.mark.asyncio
+async def test_continue_button_opens_the_material_talk_and_answers_the_kept_dm(
+    configured_config, monkeypatch
+):
+    """Tapping Продовжити reopens the latest material talk and answers the kept DM there."""
+    learner, material_id, talk_id = _coach_setup(configured_config)
+    _close_talk(configured_config, talk_id)
+    handlers.handle_dm(
+        configured_config, learner, 111111, "Co znaczy właśnie?", llm=FakeCoachLlm()
+    )
+    llm = FakeCoachLlm("To znaczy 'dokładnie'.")
+
+    def fake_handle_dm(config, learner, chat_id, text, **kwargs):
+        return coaching.handle_dm(config, learner, chat_id, text, llm=llm, **kwargs)
+
+    monkeypatch.setattr(handlers, "handle_dm", fake_handle_dm)
+
+    update = await _tap_work_button(configured_config, material_id)
+
+    opened = talk_opened(
+        material_id=material_id, mode="flashcards", coach_language="uk"
+    )
+    assert update.effective_message.replies == [opened, "To znaczy 'dokładnie'."]
+    talks = _talks(configured_config)
+    assert [(row["id"], row["closed_at"]) for row in talks] == [(talk_id, None)]
+    assert _pending_text(configured_config) is None
+    turns = _message_rows(configured_config)
+    assert [(row["direction"], row["text"], row["talk_id"]) for row in turns] == [
+        ("in", "Co znaczy właśnie?", talk_id),
+        ("out", "To znaczy 'dokładnie'.", talk_id),
+    ]
+    assert llm.calls[0][1][-1] == {"role": "user", "content": "Co znaczy właśnie?"}
+
+    repeat = await _tap_work_button(configured_config, material_id)
+    assert repeat.effective_message.replies == [opened]
+    assert len(llm.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_talk_to_coach_button_opens_free_chat_and_answers_the_kept_dm(
+    configured_config, monkeypatch
+):
+    """Tapping Поговорити з тренером opens the free chat and answers the kept DM there."""
+    learner, material_id, talk_id = _coach_setup(configured_config)
+    _close_talk(configured_config, talk_id)
+    handlers.handle_dm(
+        configured_config, learner, 111111, "Co znaczy właśnie?", llm=FakeCoachLlm()
+    )
+    llm = FakeCoachLlm("Pogadajmy o tym na spokojnie.")
+
+    def fake_handle_dm(config, learner, chat_id, text, **kwargs):
+        return coaching.handle_dm(config, learner, chat_id, text, llm=llm, **kwargs)
+
+    monkeypatch.setattr(handlers, "handle_dm", fake_handle_dm)
+
+    update = await _start_free(configured_config)
+
+    assert update.effective_message.replies == [free_talk_opened("uk"), llm.answer]
+    talks = _talks(configured_config)
+    assert [row["material_id"] for row in talks] == [material_id, None]
+    assert talks[0]["closed_at"] is not None and talks[1]["closed_at"] is None
+    assert _pending_text(configured_config) is None
+    turns = _message_rows(configured_config)
+    assert all(row["talk_id"] == talks[1]["id"] for row in turns)
+    assert [(row["direction"], row["text"]) for row in turns] == [
+        ("in", "Co znaczy właśnie?"),
+        ("out", llm.answer),
+    ]
+    assert _streak_rows(configured_config) == []
+    assert not any(
+        "Ukrainian → Polish" in message["content"] for message in llm.calls[0][1]
+    )
 
 
 def test_handle_dm_lets_the_mode_answer_without_the_llm(configured_config, monkeypatch):
