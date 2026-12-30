@@ -38,6 +38,7 @@ from telegram.ext import ContextTypes
 from babciobot.bot import zart
 from babciobot.bot.coaching import (
     AskOnReturn,
+    close_open_talk,
     handle_dm,
     mode_for,
     take_pending_dm_text,
@@ -50,7 +51,9 @@ from babciobot.coach.messages import (
     free_talk_button,
     free_talk_opened,
     help_text,
+    nothing_to_close,
     pronunciation_coach,
+    talk_closed,
     talk_opened,
     thank_you,
     unknown_material,
@@ -764,6 +767,23 @@ async def _dm_command_target(
     return config, chat_id, message, learner, language
 
 
+async def koniec_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle ``/koniec``: close the open talk now, DM only.
+
+    The sync close helper runs off the event loop; with no open talk the learner gets the
+    ``nothing_to_close`` line instead of silence.
+    """
+    target = await _dm_command_target(update, context)
+    if target is None:
+        return
+    config, chat_id, message, learner, language = target
+    closed = False
+    if learner is not None:
+        closed = await asyncio.to_thread(close_open_talk, config, learner)
+    log.info("koniec chat_id=%s closed=%s", chat_id, closed)
+    await message.reply_text(talk_closed(language) if closed else nothing_to_close(language))
+
+
 async def pomoc_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle ``/pomoc``: list the learner commands in the coach language, DM only."""
     target = await _dm_command_target(update, context)
@@ -783,6 +803,7 @@ __all__ = [
     "CONFIG_KEY",
     "STARTED_AT_KEY",
     "chat_allowed",
+    "close_open_talk",
     "coach_message",
     "compose_echo",
     "fetch_joke",
@@ -790,6 +811,7 @@ __all__ = [
     "handle_dm",
     "is_addressed_to_bot",
     "is_bootstrap_mode",
+    "koniec_command",
     "mode_for",
     "on_error",
     "open_free_talk_from_start",

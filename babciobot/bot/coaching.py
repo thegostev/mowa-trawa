@@ -21,7 +21,7 @@ from babciobot.coach.messages import ask_on_return, coach_failed, no_open_talk
 from babciobot.coach.reply import reply as coach_reply
 from babciobot.coach.talk import is_idle
 from babciobot.config import Config, LearnerConfig
-from babciobot.db.learners import ensure_learner
+from babciobot.db.learners import ensure_learner, get_learner
 from babciobot.db.messages import recent_turns, record_message
 from babciobot.db.pending import save_pending_dm, take_pending_dm
 from babciobot.db.schema import connect
@@ -98,6 +98,30 @@ def take_pending_dm_text(config: Config, learner: LearnerConfig) -> str | None:
     finally:
         conn.close()
     return pending.text if pending is not None else None
+
+
+def close_open_talk(config: Config, learner: LearnerConfig) -> bool:
+    """Close the learner's open talk now and return True when one was closed.
+
+    Synchronous on purpose: the handler runs it with :func:`asyncio.to_thread` so a locked
+    database never stalls long polling.
+    """
+    now_iso = datetime.now(tz=UTC).isoformat()
+    conn = connect(config.storage.db_path)
+    try:
+        stored = get_learner(conn, learner.key)
+        if stored is None:
+            return False
+        repo = MaterialsRepository(conn)
+        talk = repo.open_talk_for(stored.id)
+        if talk is None:
+            return False
+        closed = repo.close_talk(talk.id, now_iso=now_iso)
+        if closed:
+            log.info("talk_id=%s closed by /koniec learner=%s", talk.id, learner.key)
+        return closed
+    finally:
+        conn.close()
 
 
 def _record_finished_day(

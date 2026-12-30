@@ -3,14 +3,44 @@
 from __future__ import annotations
 
 import dataclasses
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 
 from babciobot.bot import handlers
-from babciobot.coach.messages import help_text
+from babciobot.coach.messages import help_text, talk_closed
 from babciobot.config import LearnerConfig
+from babciobot.db import connect, init_db
+from babciobot.db.learners import ensure_learner
+from babciobot.materials import MaterialsRepository
 from tests.unit.test_bot import PRIVATE, make_context, make_update
+
+NOW = "2026-12-11T09:00:00+00:00"
+
+
+def _seed(
+    config: Any, *, material: bool = True, talk: bool = True,
+    closed: bool = False, last_active_at: str | None = None,
+) -> tuple[int | None, int | None]:
+    """Seed learner Ania with an optional material and talk; return their ids."""
+    init_db(config.storage.db_path)
+    when = last_active_at or datetime.now(tz=UTC).isoformat()
+    conn = connect(config.storage.db_path)
+    try:
+        learner = ensure_learner(conn, slug="ania", display_name="Ania", now_iso=NOW)
+        repo = MaterialsRepository(conn)
+        material_id = repo.create(mode="stub", group_slug="g", content_json="{}", now_iso=NOW).id if material else None
+        talk_id = None
+        if talk:
+            opened = (repo.open_talk(learner_id=learner.id, material_id=material_id, now_iso=when)
+                      if material_id is not None else repo.open_free_talk(learner_id=learner.id, now_iso=when))
+            talk_id = opened.id
+            if closed:
+                repo.close_talk(talk_id, now_iso=NOW)
+        return material_id, talk_id
+    finally:
+        conn.close()
 
 
 def _polish_config(config: Any) -> Any:
@@ -28,3 +58,19 @@ async def test_pomoc_replies_with_the_help_text(configured_config: Any) -> None:
     update = make_update("/pomoc", chat_id=111111, chat_type=PRIVATE)
     await handlers.pomoc_command(update, make_context(_polish_config(configured_config)))
     assert update.effective_message.replies == [help_text("pl")]
+
+
+@pytest.mark.asyncio
+async def test_koniec_closes_the_open_talk_now(configured_config: Any) -> None:
+    """A DM ``/koniec`` closes the open talk even when the idle mark has passed."""
+    stale = (datetime.now(tz=UTC) - timedelta(hours=2)).isoformat()
+    _, talk_id = _seed(configured_config, last_active_at=stale)
+    update = make_update("/koniec", chat_id=111111, chat_type=PRIVATE)
+    await handlers.koniec_command(update, make_context(configured_config))
+    conn = connect(configured_config.storage.db_path)
+    try:
+        row = conn.execute("SELECT id, closed_at FROM talks").fetchone()
+    finally:
+        conn.close()
+    assert row is not None and row["id"] == talk_id and row["closed_at"] is not None
+    assert update.effective_message.replies == [talk_closed("uk")]
