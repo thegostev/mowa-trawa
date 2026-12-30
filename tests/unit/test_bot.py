@@ -660,7 +660,7 @@ def test_init_database_creates_the_schema_before_polling(tmp_config):
 def test_build_application_registers_handlers(configured_config):
     app = build_application(configured_config, "123456:fake-token-for-tests")
     registered = [type(h).__name__ for group in app.handlers.values() for h in group]
-    assert registered.count("CommandHandler") == 4
+    assert registered.count("CommandHandler") == 5
     # Text goes to the coaching loop; voice goes to the transcription handler (LAG-1171).
     assert registered.count("MessageHandler") == 2
     assert app.bot_data[handlers.CONFIG_KEY] is configured_config

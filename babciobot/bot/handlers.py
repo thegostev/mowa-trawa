@@ -49,6 +49,7 @@ from babciobot.coach.messages import (
     continue_talk_button,
     free_talk_button,
     free_talk_opened,
+    help_text,
     pronunciation_coach,
     talk_opened,
     thank_you,
@@ -739,6 +740,40 @@ async def zart_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     await _send_coach_reply(message, format_joke(joke), chat_id=chat_id)
 
 
+async def _dm_command_target(
+    update: Update, context: ContextTypes.DEFAULT_TYPE
+) -> tuple[Config, int, Any, LearnerConfig | None, str] | None:
+    """Gate a DM-only learner command; return config, chat, message, learner and language.
+
+    Returns None when the update is gated out or came from a group. A group command gets the
+    one-line nudge back to the DM, the same as ``/zglos`` and ``/zart``.
+    """
+    config = _config_of(context)
+    gated = _gate(update, config)
+    if gated is None:
+        return None
+    chat_id, chat_type = gated
+    message = update.effective_message
+    if message is None:
+        return None
+    if chat_type != ChatType.PRIVATE:
+        await message.reply_text(_GROUP_NUDGE)
+        return None
+    learner = config.learner_for_chat(chat_id)
+    language = learner.coach_language if learner else DEFAULT_COACH_LANGUAGE
+    return config, chat_id, message, learner, language
+
+
+async def pomoc_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle ``/pomoc``: list the learner commands in the coach language, DM only."""
+    target = await _dm_command_target(update, context)
+    if target is None:
+        return
+    _config, chat_id, message, _learner, language = target
+    log.info("pomoc chat_id=%s", chat_id)
+    await message.reply_text(help_text(language))
+
+
 async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Log any unhandled handler exception instead of letting it die silently."""
     log.exception("unhandled error while processing update: %s", context.error)
@@ -761,6 +796,7 @@ __all__ = [
     "open_talk_from_start",
     "parse_start_free",
     "parse_start_material",
+    "pomoc_command",
     "start_command",
     "status_command",
     "strip_bot_mention",
