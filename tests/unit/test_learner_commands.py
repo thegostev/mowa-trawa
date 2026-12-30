@@ -9,9 +9,16 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
+from telegram.ext import CommandHandler
 
 from babciobot.bot import coaching, handlers
-from babciobot.coach.messages import help_text, nothing_to_close, talk_closed
+from babciobot.bot.app import build_application
+from babciobot.coach.messages import (
+    help_text,
+    no_open_talk,
+    nothing_to_close,
+    talk_closed,
+)
 from babciobot.config import LearnerConfig
 from babciobot.db import connect, init_db
 from babciobot.db.learners import ensure_learner
@@ -134,17 +141,88 @@ async def test_koniec_runs_the_sync_close_off_the_event_loop(
     assert update.effective_message.replies == [talk_closed("uk")]
 
 
-@pytest.mark.parametrize("command", ["koniec", "pomoc"])
+@pytest.mark.parametrize("command", ["dalej", "koniec", "pomoc"])
 @pytest.mark.asyncio
 async def test_group_command_nudges_and_touches_no_talk(
-    configured_config: Any, command: str
+    configured_config: Any, monkeypatch: pytest.MonkeyPatch, command: str
 ) -> None:
-    """A group command gets the one-line nudge; no talk is closed."""
+    """A group command gets the one-line nudge; no talk is closed or forwarded."""
     _seed(configured_config)
+    monkeypatch.setattr(
+        handlers, "handle_dm", lambda *a, **k: pytest.fail("must not forward in the group")
+    )
     update = make_update(f"/{command}", chat_id=-1001234567890, chat_type=SUPERGROUP)
     await getattr(handlers, f"{command}_command")(update, make_context(configured_config))
     assert "priv" in update.effective_message.replies[0]
     assert _rows(configured_config, "SELECT closed_at FROM talks")[0]["closed_at"] is None
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [
+        pytest.param({"material": False, "talk": False}, id="no-talk"),
+        pytest.param({"closed": True}, id="closed-material-talk"),
+        pytest.param({"material": False}, id="free-talk"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_dalej_with_no_open_material_talk_gets_the_work_button_line(
+    configured_config: Any, monkeypatch: pytest.MonkeyPatch, setup: dict[str, bool]
+) -> None:
+    """No open material talk means the Work-button line, never an LLM turn or pending DM."""
+    _seed(configured_config, **setup)
+    monkeypatch.setattr(
+        handlers, "handle_dm", lambda *a, **k: pytest.fail("must not forward without a talk")
+    )
+    update = make_update("/dalej", chat_id=111111, chat_type=PRIVATE)
+    await handlers.dalej_command(update, make_context(configured_config))
+    assert update.effective_message.replies == [no_open_talk("uk")]
+    assert _rows(configured_config, "SELECT direction FROM messages") == []
+
+
+@pytest.mark.asyncio
+async def test_dalej_lazily_closes_an_idle_talk_and_gets_the_work_button_line(
+    configured_config: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An idle talk is closed on ``/dalej`` instead of answering in a stale talk."""
+    stale = (datetime.now(tz=UTC) - timedelta(hours=2)).isoformat()
+    _seed(configured_config, last_active_at=stale)
+    monkeypatch.setattr(
+        handlers, "handle_dm", lambda *a, **k: pytest.fail("must not forward in an idle talk")
+    )
+    update = make_update("/dalej", chat_id=111111, chat_type=PRIVATE)
+    await handlers.dalej_command(update, make_context(configured_config))
+    assert _rows(configured_config, "SELECT closed_at FROM talks")[0]["closed_at"] is not None
+    assert update.effective_message.replies == [no_open_talk("uk")]
+
+
+@pytest.mark.asyncio
+async def test_dalej_forwards_off_the_event_loop(
+    configured_config: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sync ``handle_dm`` runs in a worker thread, never on the event loop."""
+    _seed(configured_config)
+    seen: list[int] = []
+
+    def fake_handle_dm(config: Any, learner: Any, chat_id: int, text: str) -> str:
+        seen.append(threading.get_ident())
+        return ANSWER
+
+    monkeypatch.setattr(handlers, "handle_dm", fake_handle_dm)
+    update = make_update("/dalej", chat_id=111111, chat_type=PRIVATE)
+    await handlers.dalej_command(update, make_context(configured_config))
+    assert len(seen) == 1 and seen[0] != threading.get_ident()
+    assert update.effective_message.replies == [ANSWER]
+
+
+def test_application_registers_the_three_learner_commands(configured_config: Any) -> None:
+    """``/dalej``, ``/koniec`` and ``/pomoc`` are wired into the application."""
+    app = build_application(configured_config, "123456:fake-token-for-tests")
+    commands = {
+        c for g in app.handlers.values() for h in g if isinstance(h, CommandHandler)
+        for c in h.commands
+    }
+    assert {"dalej", "koniec", "pomoc"} <= commands
 
 
 @pytest.mark.asyncio
