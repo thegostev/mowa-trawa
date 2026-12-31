@@ -38,6 +38,7 @@ from telegram.ext import ContextTypes
 from babciobot.bot import zart
 from babciobot.bot.coaching import (
     AskOnReturn,
+    CoachAnswer,
     close_open_talk,
     handle_dm,
     mode_for,
@@ -462,7 +463,7 @@ async def _answer_pending_dm(
 
 async def _send_dm_reply(
     message: Any,
-    reply: str | AskOnReturn,
+    reply: CoachAnswer | AskOnReturn,
     *,
     config: Config,
     learner: LearnerConfig,
@@ -477,7 +478,7 @@ async def _send_dm_reply(
             reply_markup=_ask_on_return_keyboard(config, learner, reply),
         )
         return
-    await _send_coach_reply(message, reply, chat_id=chat_id)
+    await _send_coach_reply(message, reply.text, chat_id=chat_id)
 
 
 def _start_url(bot_username: str, payload: str) -> str:
