@@ -33,6 +33,7 @@ from babciobot.coach.messages import (
 )
 from babciobot.db import SCHEMA_VERSION, connect, schema_version
 from babciobot.db.learners import ensure_learner
+from babciobot.db.messages import talk_id_for_message
 from babciobot.db.pending import PENDING_DM_KEY_PREFIX
 from babciobot.delivery.markdown import markdown_to_html
 from babciobot.llm import LlmClientError
@@ -904,6 +905,15 @@ def _telegram_id_of_row(config: Any, row_id: int) -> int | None:
     return row["telegram_message_id"] if row is not None else None
 
 
+def _talk_for_telegram_message(config: Any, chat_id: int, telegram_message_id: int) -> int | None:
+    """Look up the talk behind a bot message through the public helper."""
+    conn = connect(config.storage.db_path)
+    try:
+        return talk_id_for_message(conn, chat_id, telegram_message_id)
+    finally:
+        conn.close()
+
+
 def _talk_row(config: Any, talk_id: int) -> sqlite3.Row:
     """Return one talks row."""
     conn = connect(config.storage.db_path)
@@ -933,6 +943,7 @@ def test_handle_dm_answers_through_the_coach_and_stores_both_turns(configured_co
         ("out", answer.text),
     ]
     assert all(row["talk_id"] == talk_id for row in rows)
+    assert answer.message_row_id == _out_row_id(configured_config)
 
 
 def test_handle_dm_feeds_the_talk_history_back_to_the_coach(configured_config):
@@ -1196,6 +1207,7 @@ def test_handle_dm_lets_the_mode_answer_without_the_llm(configured_config, monke
     assert llm.calls == []
     rows = _message_rows(configured_config)
     assert [row["direction"] for row in rows] == ["in", "out"]
+    assert answer.message_row_id == _out_row_id(configured_config)
 
 
 def test_handle_dm_survives_an_llm_failure(configured_config):
@@ -1341,7 +1353,7 @@ async def test_coach_message_records_the_sent_telegram_id_against_the_talk(
     configured_config, monkeypatch
 ):
     """After reply_text succeeds, the out turn carries Telegram's id for the sent message."""
-    _coach_setup(configured_config)
+    _, _, talk_id = _coach_setup(configured_config)
 
     def fake_handle_dm(config, learner, chat_id, text, **kwargs):
         return coaching.handle_dm(config, learner, chat_id, text, llm=FakeCoachLlm(), **kwargs)
@@ -1354,3 +1366,30 @@ async def test_coach_message_records_the_sent_telegram_id_against_the_talk(
     sent_id = update.effective_message.sent_message_ids[-1]
     out_row = _out_row_id(configured_config)
     assert _telegram_id_of_row(configured_config, out_row) == sent_id
+    assert _talk_for_telegram_message(configured_config, 111111, sent_id) == talk_id
+
+
+@pytest.mark.asyncio
+async def test_voice_message_records_the_sent_telegram_id_against_the_talk(
+    configured_config, monkeypatch
+):
+    """A voice reply also maps the sent Telegram message id to the talk."""
+    _, _, talk_id = _coach_setup(configured_config)
+    numbers = SpeechNumbers(90.0, 1, 2, 20.0)
+    monkeypatch.setattr(
+        handlers, "transcribe_voice", lambda config, ogg, wav: ("Opisuję obrazek.", numbers)
+    )
+    monkeypatch.setattr(handlers, "pronunciation_hint", lambda config, wav, language: None)
+
+    def fake_handle_dm(config, learner, chat_id, text, **kwargs):
+        return coaching.handle_dm(config, learner, chat_id, text, llm=FakeCoachLlm(), **kwargs)
+
+    monkeypatch.setattr(handlers, "handle_dm", fake_handle_dm)
+    update = make_voice_update(chat_id=111111, chat_type=PRIVATE)
+
+    await handlers.voice_message(update, make_context(configured_config, bot=FakeBot()))
+
+    sent_id = update.effective_message.sent_message_ids[-1]
+    out_row = _out_row_id(configured_config)
+    assert _telegram_id_of_row(configured_config, out_row) == sent_id
+    assert _talk_for_telegram_message(configured_config, 111111, sent_id) == talk_id
