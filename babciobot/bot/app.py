@@ -19,7 +19,7 @@ from telegram.ext import Application, ApplicationBuilder, CommandHandler, Messag
 from telegram.request import HTTPXRequest
 
 from babciobot import db
-from babciobot.bot import handlers, last_seen
+from babciobot.bot import commands, handlers, last_seen
 from babciobot.bot.healthcheck import DEFAULT_INTERVAL_SECONDS, LivenessBot, start_ping_loop
 from babciobot.bot.logging_setup import configure_logging
 from babciobot.config import Config, get_bot_token, load_config
@@ -67,7 +67,8 @@ def build_application(
     )
 
     async def post_init(application: Application) -> None:
-        """Start the dead-man ping and the last-seen writer once the application is ready."""
+        """Publish the command menu and start the ping and last-seen tasks."""
+        await commands.register_menu(application.bot)
         application.bot_data[PING_TASK_KEY] = await start_ping_loop(
             application,
             config,
