@@ -47,17 +47,24 @@ SUPERGROUP = "supergroup"
 class FakeMessage:
     """Stand-in for telegram.Message: records what the handler replied."""
 
+    _next_message_id = 500
+
     def __init__(self, text: str, *, reply_to_message: Any = None) -> None:
         self.text = text
         self.reply_to_message = reply_to_message
         self.replies: list[str] = []
         self.parse_modes: list[str | None] = []
         self.reply_markups: list[Any] = []
+        self.sent_message_ids: list[int] = []
 
-    async def reply_text(self, text: str, **kwargs: Any) -> None:
+    async def reply_text(self, text: str, **kwargs: Any) -> Any:
         self.replies.append(text)
         self.parse_modes.append(kwargs.get("parse_mode"))
         self.reply_markups.append(kwargs.get("reply_markup"))
+        FakeMessage._next_message_id += 1
+        message_id = FakeMessage._next_message_id
+        self.sent_message_ids.append(message_id)
+        return SimpleNamespace(message_id=message_id)
 
 
 def make_update(text: str, *, chat_id: int, chat_type: str, reply_to_bot: bool = False) -> Any:
@@ -872,6 +879,31 @@ def _message_rows(config: Any) -> list[sqlite3.Row]:
         conn.close()
 
 
+def _out_row_id(config: Any) -> int:
+    """Return the newest outgoing message row's id."""
+    conn = connect(config.storage.db_path)
+    try:
+        row = conn.execute(
+            "SELECT id FROM messages WHERE direction = 'out' ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+    finally:
+        conn.close()
+    assert row is not None
+    return int(row["id"])
+
+
+def _telegram_id_of_row(config: Any, row_id: int) -> int | None:
+    """Return the telegram_message_id stored on one messages row, or None."""
+    conn = connect(config.storage.db_path)
+    try:
+        row = conn.execute(
+            "SELECT telegram_message_id FROM messages WHERE id = ?", (row_id,)
+        ).fetchone()
+    finally:
+        conn.close()
+    return row["telegram_message_id"] if row is not None else None
+
+
 def _talk_row(config: Any, talk_id: int) -> sqlite3.Row:
     """Return one talks row."""
     conn = connect(config.storage.db_path)
@@ -1299,3 +1331,26 @@ def test_handle_dm_without_an_open_talk_records_nothing(configured_config):
         configured_config, learner, 111111, "hej, co slychac?", llm=FakeCoachLlm()
     )
     assert _streak_rows(configured_config) == []
+
+
+# --- the coach reply's Telegram id against its talk (LAG-1446) ------------------------
+
+
+@pytest.mark.asyncio
+async def test_coach_message_records_the_sent_telegram_id_against_the_talk(
+    configured_config, monkeypatch
+):
+    """After reply_text succeeds, the out turn carries Telegram's id for the sent message."""
+    _coach_setup(configured_config)
+
+    def fake_handle_dm(config, learner, chat_id, text, **kwargs):
+        return coaching.handle_dm(config, learner, chat_id, text, llm=FakeCoachLlm(), **kwargs)
+
+    monkeypatch.setattr(handlers, "handle_dm", fake_handle_dm)
+    update = make_update("Cześć", chat_id=111111, chat_type=PRIVATE)
+
+    await handlers.coach_message(update, make_context(configured_config))
+
+    sent_id = update.effective_message.sent_message_ids[-1]
+    out_row = _out_row_id(configured_config)
+    assert _telegram_id_of_row(configured_config, out_row) == sent_id

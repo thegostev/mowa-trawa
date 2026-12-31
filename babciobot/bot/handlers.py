@@ -67,6 +67,7 @@ from babciobot.coach.messages import (
 from babciobot.coach.persona import DEFAULT_COACH_LANGUAGE
 from babciobot.config import Config, LearnerConfig
 from babciobot.db.error_reports import record_error_report
+from babciobot.db.messages import set_telegram_message_id
 from babciobot.db.schema import connect
 from babciobot.delivery.markdown import PARSE_MODE, markdown_to_html
 from babciobot.llm import LLMClient
@@ -469,7 +470,7 @@ async def _send_dm_reply(
     learner: LearnerConfig,
     chat_id: int,
 ) -> None:
-    """Send one coaching reply; an ask-on-return reply carries the two buttons."""
+    """Send one coaching reply and record the sent Telegram id on its out turn."""
     if isinstance(reply, AskOnReturn):
         await _send_coach_reply(
             message,
@@ -478,7 +479,26 @@ async def _send_dm_reply(
             reply_markup=_ask_on_return_keyboard(config, learner, reply),
         )
         return
-    await _send_coach_reply(message, reply.text, chat_id=chat_id)
+    sent = await _send_coach_reply(message, reply.text, chat_id=chat_id)
+    if reply.message_row_id is not None and sent is not None:
+        await asyncio.to_thread(
+            record_reply_message_id, config, reply.message_row_id, sent.message_id
+        )
+
+
+def record_reply_message_id(
+    config: Config, message_row_id: int, telegram_message_id: int
+) -> None:
+    """Store Telegram's id on a stored outgoing message row.
+
+    Synchronous on purpose: the handler runs it with :func:`asyncio.to_thread` so a locked
+    database never stalls long polling.
+    """
+    conn = connect(config.storage.db_path)
+    try:
+        set_telegram_message_id(conn, message_row_id, telegram_message_id)
+    finally:
+        conn.close()
 
 
 def _start_url(bot_username: str, payload: str) -> str:
@@ -520,14 +540,15 @@ async def _send_coach_reply(
     *,
     chat_id: int,
     reply_markup: InlineKeyboardMarkup | None = None,
-) -> None:
+) -> Any:
     """Send the coach's Markdown as Telegram HTML, falling back to plain text if refused.
 
     The fallback exists because a formatting bug must never cost the learner the whole
-    answer: if Telegram rejects the entities, the raw text still arrives.
+    answer: if Telegram rejects the entities, the raw text still arrives. Returns the
+    sent Telegram message so the caller can record its id.
     """
     try:
-        await message.reply_text(
+        return await message.reply_text(
             markdown_to_html(text),
             parse_mode=PARSE_MODE,
             reply_markup=reply_markup,
@@ -536,7 +557,7 @@ async def _send_coach_reply(
         log.warning(
             "HTML reply rejected chat_id=%s (%s); sending plain text", chat_id, exc
         )
-        await message.reply_text(text, reply_markup=reply_markup)
+        return await message.reply_text(text, reply_markup=reply_markup)
 
 
 def transcribe_voice(config: Config, ogg: Path, wav: Path) -> tuple[str, SpeechNumbers]:
