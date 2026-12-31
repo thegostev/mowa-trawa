@@ -38,8 +38,10 @@ from telegram.ext import ContextTypes
 from babciobot.bot import zart
 from babciobot.bot.coaching import (
     AskOnReturn,
+    close_open_talk,
     handle_dm,
     mode_for,
+    open_material_talk_for,
     take_pending_dm_text,
 )
 from babciobot.bot.status import collect_status
@@ -49,7 +51,11 @@ from babciobot.coach.messages import (
     continue_talk_button,
     free_talk_button,
     free_talk_opened,
+    help_text,
+    no_open_talk,
+    nothing_to_close,
     pronunciation_coach,
+    talk_closed,
     talk_opened,
     thank_you,
     unknown_material,
@@ -739,6 +745,82 @@ async def zart_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     await _send_coach_reply(message, format_joke(joke), chat_id=chat_id)
 
 
+async def _dm_command_target(
+    update: Update, context: ContextTypes.DEFAULT_TYPE
+) -> tuple[Config, int, Any, LearnerConfig | None, str] | None:
+    """Gate a DM-only learner command; return config, chat, message, learner and language.
+
+    Returns None when the update is gated out or came from a group. A group command gets the
+    one-line nudge back to the DM, the same as ``/zglos`` and ``/zart``.
+    """
+    config = _config_of(context)
+    gated = _gate(update, config)
+    if gated is None:
+        return None
+    chat_id, chat_type = gated
+    message = update.effective_message
+    if message is None:
+        return None
+    if chat_type != ChatType.PRIVATE:
+        await message.reply_text(_GROUP_NUDGE)
+        return None
+    learner = config.learner_for_chat(chat_id)
+    language = learner.coach_language if learner else DEFAULT_COACH_LANGUAGE
+    return config, chat_id, message, learner, language
+
+
+async def dalej_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle ``/dalej``: forward the next-item command to the open material talk, DM only.
+
+    The open talk must be a fresh talk about a material; an idle talk closes lazily and a
+    free talk or no talk at all gets the Work-button line. The command goes through
+    :func:`handle_dm` so the mode's ``on_reply`` answers first, as any other DM would.
+    """
+    target = await _dm_command_target(update, context)
+    if target is None:
+        return
+    config, chat_id, message, learner, language = target
+    if learner is None:
+        log.info("dalej without a registered learner chat_id=%s", chat_id)
+        await message.reply_text(no_open_talk(language))
+        return
+    talk = await asyncio.to_thread(open_material_talk_for, config, learner)
+    if talk is None:
+        log.info("dalej without an open material talk chat_id=%s learner=%s", chat_id, learner.key)
+        await message.reply_text(no_open_talk(language))
+        return
+    reply = await asyncio.to_thread(handle_dm, config, learner, chat_id, "/dalej")
+    log.info("dalej forwarded chat_id=%s learner=%s talk_id=%s", chat_id, learner.key, talk.id)
+    await _send_dm_reply(message, reply, config=config, learner=learner, chat_id=chat_id)
+
+
+async def koniec_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle ``/koniec``: close the open talk now, DM only.
+
+    The sync close helper runs off the event loop; with no open talk the learner gets the
+    ``nothing_to_close`` line instead of silence.
+    """
+    target = await _dm_command_target(update, context)
+    if target is None:
+        return
+    config, chat_id, message, learner, language = target
+    closed = False
+    if learner is not None:
+        closed = await asyncio.to_thread(close_open_talk, config, learner)
+    log.info("koniec chat_id=%s closed=%s", chat_id, closed)
+    await message.reply_text(talk_closed(language) if closed else nothing_to_close(language))
+
+
+async def pomoc_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle ``/pomoc``: list the learner commands in the coach language, DM only."""
+    target = await _dm_command_target(update, context)
+    if target is None:
+        return
+    _config, chat_id, message, _learner, language = target
+    log.info("pomoc chat_id=%s", chat_id)
+    await message.reply_text(help_text(language))
+
+
 async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Log any unhandled handler exception instead of letting it die silently."""
     log.exception("unhandled error while processing update: %s", context.error)
@@ -748,19 +830,24 @@ __all__ = [
     "CONFIG_KEY",
     "STARTED_AT_KEY",
     "chat_allowed",
+    "close_open_talk",
     "coach_message",
     "compose_echo",
+    "dalej_command",
     "fetch_joke",
     "format_joke",
     "handle_dm",
     "is_addressed_to_bot",
     "is_bootstrap_mode",
+    "koniec_command",
     "mode_for",
     "on_error",
     "open_free_talk_from_start",
+    "open_material_talk_for",
     "open_talk_from_start",
     "parse_start_free",
     "parse_start_material",
+    "pomoc_command",
     "start_command",
     "status_command",
     "strip_bot_mention",

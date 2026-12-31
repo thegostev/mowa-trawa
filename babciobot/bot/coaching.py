@@ -21,12 +21,12 @@ from babciobot.coach.messages import ask_on_return, coach_failed, no_open_talk
 from babciobot.coach.reply import reply as coach_reply
 from babciobot.coach.talk import is_idle
 from babciobot.config import Config, LearnerConfig
-from babciobot.db.learners import ensure_learner
+from babciobot.db.learners import ensure_learner, get_learner
 from babciobot.db.messages import recent_turns, record_message
 from babciobot.db.pending import save_pending_dm, take_pending_dm
 from babciobot.db.schema import connect
 from babciobot.llm import LLMClient, LlmClientError
-from babciobot.materials import Material, MaterialsRepository
+from babciobot.materials import Material, MaterialsRepository, Talk
 from babciobot.modes import get_mode  # importing the package registers the shipped modes
 from babciobot.modes.base import Mode, UnknownModeError
 from babciobot.speech.models import SpeechNumbers
@@ -98,6 +98,57 @@ def take_pending_dm_text(config: Config, learner: LearnerConfig) -> str | None:
     finally:
         conn.close()
     return pending.text if pending is not None else None
+
+
+def open_material_talk_for(config: Config, learner: LearnerConfig) -> Talk | None:
+    """Return the learner's open, non-idle talk about a material, or None.
+
+    An idle talk closes here like on a plain DM (ADR 0003); a free talk, closed talk or
+    missing learner row has nothing to forward to. Sync: run via ``asyncio.to_thread``.
+    """
+    now = datetime.now(tz=UTC)
+    now_iso = now.isoformat()
+    conn = connect(config.storage.db_path)
+    try:
+        stored = get_learner(conn, learner.key)
+        if stored is None:
+            return None
+        repo = MaterialsRepository(conn)
+        talk = repo.open_talk_for(stored.id)
+        if talk is None:
+            return None
+        if is_idle(talk, now=now, idle_minutes=config.coach.talk_idle_minutes):
+            repo.close_talk(talk.id, now_iso=now_iso)
+            log.info("talk_id=%s closed lazily after %s idle minutes", talk.id,
+                     config.coach.talk_idle_minutes)
+            return None
+        return talk if talk.material_id is not None else None
+    finally:
+        conn.close()
+
+
+def close_open_talk(config: Config, learner: LearnerConfig) -> bool:
+    """Close the learner's open talk now and return True when one was closed.
+
+    Synchronous on purpose: the handler runs it with :func:`asyncio.to_thread` so a locked
+    database never stalls long polling.
+    """
+    now_iso = datetime.now(tz=UTC).isoformat()
+    conn = connect(config.storage.db_path)
+    try:
+        stored = get_learner(conn, learner.key)
+        if stored is None:
+            return False
+        repo = MaterialsRepository(conn)
+        talk = repo.open_talk_for(stored.id)
+        if talk is None:
+            return False
+        closed = repo.close_talk(talk.id, now_iso=now_iso)
+        if closed:
+            log.info("talk_id=%s closed by /koniec learner=%s", talk.id, learner.key)
+        return closed
+    finally:
+        conn.close()
 
 
 def _record_finished_day(
