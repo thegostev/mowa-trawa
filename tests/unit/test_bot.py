@@ -68,12 +68,20 @@ class FakeMessage:
         return SimpleNamespace(message_id=message_id)
 
 
-def make_update(text: str, *, chat_id: int, chat_type: str, reply_to_bot: bool = False) -> Any:
+def make_update(
+    text: str,
+    *,
+    chat_id: int,
+    chat_type: str,
+    reply_to_bot: bool = False,
+    reply_to_message_id: int | None = None,
+) -> Any:
     """Build a minimal fake Update carrying one text message."""
     replied = None
     if reply_to_bot:
         replied = SimpleNamespace(
-            from_user=SimpleNamespace(is_bot=True, username="babciobot")
+            from_user=SimpleNamespace(is_bot=True, username="babciobot"),
+            message_id=reply_to_message_id,
         )
     message = FakeMessage(text, reply_to_message=replied)
     return SimpleNamespace(
@@ -266,9 +274,22 @@ class FakeBot:
         return FakeVoiceFile()
 
 
-def make_voice_update(*, chat_id: int, chat_type: str, duration: int = 10) -> Any:
+def make_voice_update(
+    *,
+    chat_id: int,
+    chat_type: str,
+    duration: int = 10,
+    reply_to_bot: bool = False,
+    reply_to_message_id: int | None = None,
+) -> Any:
     """Build a minimal fake Update carrying one Telegram voice note."""
-    message = FakeMessage("")
+    replied = None
+    if reply_to_bot:
+        replied = SimpleNamespace(
+            from_user=SimpleNamespace(is_bot=True, username="babciobot"),
+            message_id=reply_to_message_id,
+        )
+    message = FakeMessage("", reply_to_message=replied)
     message.voice = SimpleNamespace(file_id="voice-1", duration=duration)
     return SimpleNamespace(
         effective_chat=SimpleNamespace(id=chat_id, type=chat_type, title="grupa"),
