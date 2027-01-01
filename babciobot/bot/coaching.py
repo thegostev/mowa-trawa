@@ -47,6 +47,19 @@ class AskOnReturn:
     mode: str
 
 
+@dataclass(frozen=True)
+class CoachAnswer:
+    """One DM answer to send, with the talk and stored out row behind it.
+
+    ``message_row_id`` is None for a line that was not stored as an out turn (the
+    coach-failed apology); the handler then records no Telegram id.
+    """
+
+    text: str
+    talk_id: int
+    message_row_id: int | None
+
+
 def mode_for(mode_name: str) -> Mode | None:
     """Return the registered mode behind a stored material, or None if it was removed."""
     try:
@@ -68,9 +81,9 @@ def _store_turn(
     direction: str,
     text: str,
     now_iso: str,
-) -> None:
-    """Append one turn to the messages log."""
-    record_message(
+) -> int:
+    """Append one turn to the messages log and return its row id."""
+    return record_message(
         conn,
         chat_id=chat_id,
         direction=direction,
@@ -178,14 +191,16 @@ def handle_dm(
     *,
     llm: LLMClient | None = None,
     voice: SpeechNumbers | None = None,
-) -> str | AskOnReturn:
+) -> CoachAnswer | AskOnReturn:
     """Answer one DM in the learner's open coaching talk and return the reply.
 
     Order (ADR 0002): the open talk is found (or lazily closed when idle), the mode gets
     the first chance to answer without a model, and otherwise the coach answers. Every
     turn is written to ``messages``; the LLM client writes ``llm_calls`` itself. A DM with
     no open talk but a previous material talk is kept as a pending DM and returns
-    :class:`AskOnReturn` instead of an answer (ADR 0003).
+    :class:`AskOnReturn` instead of an answer (ADR 0003). A coach answer returns
+    :class:`CoachAnswer` with the talk id and the stored out turn's row id, so the handler
+    can record the sent Telegram id on it.
 
     Args:
         config: Loaded config.
@@ -231,7 +246,9 @@ def handle_dm(
                         latest.id,
                         latest.material_id,
                     )
-                    return no_open_talk(learner.coach_language)
+                    return CoachAnswer(
+                        no_open_talk(learner.coach_language), latest.id, None
+                    )
                 save_pending_dm(
                     conn,
                     learner_slug=learner.key,
@@ -264,7 +281,7 @@ def handle_dm(
                 log.error(
                     "talk_id=%s points at missing material_id=%s", talk.id, talk.material_id
                 )
-                return no_open_talk(learner.coach_language)
+                return CoachAnswer(no_open_talk(learner.coach_language), talk.id, None)
         repo.touch_talk(talk.id, now_iso=now_iso)
         if material is not None:
             # The learner wrote in an open talk about a material, so her item for the day is
@@ -287,7 +304,7 @@ def handle_dm(
                     text=text,
                     now_iso=now_iso,
                 )
-                _store_turn(
+                out_row_id = _store_turn(
                     conn,
                     talk_id=talk.id,
                     learner_id=stored_learner.id,
@@ -297,7 +314,7 @@ def handle_dm(
                     now_iso=now_iso,
                 )
                 log.info("talk_id=%s answered by mode=%s", talk.id, material.mode)
-                return direct
+                return CoachAnswer(direct, talk.id, out_row_id)
 
         turns = recent_turns(conn, talk.id, limit=MAX_TURNS)
         brief: str | None = (
@@ -333,11 +350,11 @@ def handle_dm(
                 type(exc).__name__,
                 exc,
             )
-            return coach_failed(learner.coach_language)
+            return CoachAnswer(coach_failed(learner.coach_language), talk.id, None)
         finally:
             if llm is None:
                 client.close()
-        _store_turn(
+        out_row_id = _store_turn(
             conn,
             talk_id=talk.id,
             learner_id=stored_learner.id,
@@ -347,6 +364,6 @@ def handle_dm(
             now_iso=now_iso,
         )
         log.info("talk_id=%s answered by the coach (turns=%d)", talk.id, len(turns) + 1)
-        return answer
+        return CoachAnswer(answer, talk.id, out_row_id)
     finally:
         conn.close()

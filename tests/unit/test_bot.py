@@ -33,6 +33,7 @@ from babciobot.coach.messages import (
 )
 from babciobot.db import SCHEMA_VERSION, connect, schema_version
 from babciobot.db.learners import ensure_learner
+from babciobot.db.messages import talk_id_for_message
 from babciobot.db.pending import PENDING_DM_KEY_PREFIX
 from babciobot.delivery.markdown import markdown_to_html
 from babciobot.llm import LlmClientError
@@ -47,17 +48,24 @@ SUPERGROUP = "supergroup"
 class FakeMessage:
     """Stand-in for telegram.Message: records what the handler replied."""
 
+    _next_message_id = 500
+
     def __init__(self, text: str, *, reply_to_message: Any = None) -> None:
         self.text = text
         self.reply_to_message = reply_to_message
         self.replies: list[str] = []
         self.parse_modes: list[str | None] = []
         self.reply_markups: list[Any] = []
+        self.sent_message_ids: list[int] = []
 
-    async def reply_text(self, text: str, **kwargs: Any) -> None:
+    async def reply_text(self, text: str, **kwargs: Any) -> Any:
         self.replies.append(text)
         self.parse_modes.append(kwargs.get("parse_mode"))
         self.reply_markups.append(kwargs.get("reply_markup"))
+        FakeMessage._next_message_id += 1
+        message_id = FakeMessage._next_message_id
+        self.sent_message_ids.append(message_id)
+        return SimpleNamespace(message_id=message_id)
 
 
 def make_update(text: str, *, chat_id: int, chat_type: str, reply_to_bot: bool = False) -> Any:
@@ -283,7 +291,7 @@ async def test_voice_note_is_transcribed_and_answered(configured_config, monkeyp
 
     def fake_handle_dm(config, learner, chat_id, text, *, voice=None):
         seen.update(text=text, voice=voice)
-        return "Poprawka: Opisuję zdjęcie."
+        return coaching.CoachAnswer("Poprawka: Opisuję zdjęcie.", talk_id=1, message_row_id=None)
 
     monkeypatch.setattr(handlers, "handle_dm", fake_handle_dm)
     update = make_voice_update(chat_id=111111, chat_type=PRIVATE)
@@ -308,7 +316,11 @@ async def test_pronunciation_hint_is_a_separate_labeled_message(
         lambda config, ogg, wav: ("Opisuję obrazek.", numbers),
     )
     monkeypatch.setattr(
-        handlers, "handle_dm", lambda *args, **kwargs: "Poprawka: Opisuję zdjęcie."
+        handlers,
+        "handle_dm",
+        lambda *args, **kwargs: coaching.CoachAnswer(
+            "Poprawka: Opisuję zdjęcie.", talk_id=1, message_row_id=None
+        ),
     )
     monkeypatch.setattr(
         handlers,
@@ -868,6 +880,40 @@ def _message_rows(config: Any) -> list[sqlite3.Row]:
         conn.close()
 
 
+def _out_row_id(config: Any) -> int:
+    """Return the newest outgoing message row's id."""
+    conn = connect(config.storage.db_path)
+    try:
+        row = conn.execute(
+            "SELECT id FROM messages WHERE direction = 'out' ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+    finally:
+        conn.close()
+    assert row is not None
+    return int(row["id"])
+
+
+def _telegram_id_of_row(config: Any, row_id: int) -> int | None:
+    """Return the telegram_message_id stored on one messages row, or None."""
+    conn = connect(config.storage.db_path)
+    try:
+        row = conn.execute(
+            "SELECT telegram_message_id FROM messages WHERE id = ?", (row_id,)
+        ).fetchone()
+    finally:
+        conn.close()
+    return row["telegram_message_id"] if row is not None else None
+
+
+def _talk_for_telegram_message(config: Any, chat_id: int, telegram_message_id: int) -> int | None:
+    """Look up the talk behind a bot message through the public helper."""
+    conn = connect(config.storage.db_path)
+    try:
+        return talk_id_for_message(conn, chat_id, telegram_message_id)
+    finally:
+        conn.close()
+
+
 def _talk_row(config: Any, talk_id: int) -> sqlite3.Row:
     """Return one talks row."""
     conn = connect(config.storage.db_path)
@@ -883,7 +929,9 @@ def test_handle_dm_answers_through_the_coach_and_stores_both_turns(configured_co
 
     answer = handlers.handle_dm(configured_config, learner, 111111, "Ja idę do sklep.", llm=llm)
 
-    assert answer == "Prawie dobrze — Idę do sklepu."
+    assert isinstance(answer, coaching.CoachAnswer)
+    assert answer.text == "Prawie dobrze — Idę do sklepu."
+    assert answer.talk_id == talk_id
     job, messages = llm.calls[0]
     assert job == "coach"
     assert messages[0]["role"] == "system" and "Ukrainian" in messages[0]["content"]
@@ -892,9 +940,10 @@ def test_handle_dm_answers_through_the_coach_and_stores_both_turns(configured_co
     rows = _message_rows(configured_config)
     assert [(row["direction"], row["text"]) for row in rows] == [
         ("in", "Ja idę do sklep."),
-        ("out", answer),
+        ("out", answer.text),
     ]
     assert all(row["talk_id"] == talk_id for row in rows)
+    assert answer.message_row_id == _out_row_id(configured_config)
 
 
 def test_handle_dm_feeds_the_talk_history_back_to_the_coach(configured_config):
@@ -919,7 +968,8 @@ def test_handle_dm_without_an_open_talk_starts_a_free_chat(configured_config):
 
     answer = handlers.handle_dm(configured_config, learner, 111111, "Cześć", llm=llm)
 
-    assert answer == "Cześć! O czym chcesz porozmawiać?"
+    assert isinstance(answer, coaching.CoachAnswer)
+    assert answer.text == "Cześć! O czym chcesz porozmawiać?"
     talks = _talks(configured_config)
     assert len(talks) == 1
     assert talks[0]["material_id"] is None and talks[0]["closed_at"] is None
@@ -931,9 +981,10 @@ def test_handle_dm_without_an_open_talk_starts_a_free_chat(configured_config):
     rows = _message_rows(configured_config)
     assert [(row["direction"], row["text"]) for row in rows] == [
         ("in", "Cześć"),
-        ("out", answer),
+        ("out", answer.text),
     ]
     assert all(row["talk_id"] == talks[0]["id"] for row in rows)
+    assert answer.talk_id == talks[0]["id"]
     assert _streak_rows(configured_config) == []
 
 
@@ -967,13 +1018,13 @@ def test_handle_dm_closes_an_idle_free_chat_and_reopens_it_lazily(configured_con
 
     answer = handlers.handle_dm(configured_config, learner, 111111, "Jesteś tam?", llm=llm)
 
-    assert answer == llm.answer
+    assert answer.text == llm.answer
     talks = _talks(configured_config)
     assert [row["id"] for row in talks] == [talk.id]
     assert talks[0]["material_id"] is None and talks[0]["closed_at"] is None
     assert [row["text"] for row in _message_rows(configured_config)] == [
         "Jesteś tam?",
-        answer,
+        answer.text,
     ]
     assert _streak_rows(configured_config) == []
 
@@ -1151,10 +1202,12 @@ def test_handle_dm_lets_the_mode_answer_without_the_llm(configured_config, monke
 
     answer = handlers.handle_dm(configured_config, learner, 111111, "/dalej", llm=llm)
 
-    assert answer == "Наступна картка: Вона любить спорт."
+    assert isinstance(answer, coaching.CoachAnswer)
+    assert answer.text == "Наступна картка: Вона любить спорт."
     assert llm.calls == []
     rows = _message_rows(configured_config)
     assert [row["direction"] for row in rows] == ["in", "out"]
+    assert answer.message_row_id == _out_row_id(configured_config)
 
 
 def test_handle_dm_survives_an_llm_failure(configured_config):
@@ -1163,7 +1216,8 @@ def test_handle_dm_survives_an_llm_failure(configured_config):
 
     answer = handlers.handle_dm(configured_config, learner, 111111, "Cześć", llm=llm)
 
-    assert answer == coach_failed("uk")
+    assert answer.text == coach_failed("uk")
+    assert answer.message_row_id is None
     rows = _message_rows(configured_config)
     assert [(row["direction"], row["text"]) for row in rows] == [("in", "Cześć")]
 
@@ -1174,9 +1228,9 @@ async def test_coach_message_runs_the_sync_work_off_the_event_loop(configured_co
     init_database(configured_config)
     seen: dict[str, int] = {}
 
-    def fake_handle_dm(config: Any, learner: Any, chat_id: int, text: str) -> str:
+    def fake_handle_dm(config: Any, learner: Any, chat_id: int, text: str) -> Any:
         seen["thread"] = threading.get_ident()
-        return "odpowiedź"
+        return coaching.CoachAnswer("odpowiedź", talk_id=1, message_row_id=None)
 
     monkeypatch.setattr(handlers, "handle_dm", fake_handle_dm)
     main_thread = threading.get_ident()
@@ -1193,8 +1247,10 @@ async def test_coach_message_renders_the_coach_markdown_as_html(configured_confi
     """The model writes Markdown; Telegram must get HTML, not asterisks."""
     init_database(configured_config)
 
-    def fake_handle_dm(config: Any, learner: Any, chat_id: int, text: str) -> str:
-        return "**Dobrze!** Użyj `do sklepu`."
+    def fake_handle_dm(config: Any, learner: Any, chat_id: int, text: str) -> Any:
+        return coaching.CoachAnswer(
+            "**Dobrze!** Użyj `do sklepu`.", talk_id=1, message_row_id=None
+        )
 
     monkeypatch.setattr(handlers, "handle_dm", fake_handle_dm)
 
@@ -1215,8 +1271,8 @@ async def test_coach_message_falls_back_to_plain_text_when_telegram_rejects_html
 
     init_database(configured_config)
 
-    def fake_handle_dm(config: Any, learner: Any, chat_id: int, text: str) -> str:
-        return "**Odpowiedź**"
+    def fake_handle_dm(config: Any, learner: Any, chat_id: int, text: str) -> Any:
+        return coaching.CoachAnswer("**Odpowiedź**", talk_id=1, message_row_id=None)
 
     class StrictMessage(FakeMessage):
         def __init__(self) -> None:
@@ -1287,3 +1343,53 @@ def test_handle_dm_without_an_open_talk_records_nothing(configured_config):
         configured_config, learner, 111111, "hej, co slychac?", llm=FakeCoachLlm()
     )
     assert _streak_rows(configured_config) == []
+
+
+# --- the coach reply's Telegram id against its talk (LAG-1446) ------------------------
+
+
+@pytest.mark.asyncio
+async def test_coach_message_records_the_sent_telegram_id_against_the_talk(
+    configured_config, monkeypatch
+):
+    """After reply_text succeeds, the out turn carries Telegram's id for the sent message."""
+    _, _, talk_id = _coach_setup(configured_config)
+
+    def fake_handle_dm(config, learner, chat_id, text, **kwargs):
+        return coaching.handle_dm(config, learner, chat_id, text, llm=FakeCoachLlm(), **kwargs)
+
+    monkeypatch.setattr(handlers, "handle_dm", fake_handle_dm)
+    update = make_update("Cześć", chat_id=111111, chat_type=PRIVATE)
+
+    await handlers.coach_message(update, make_context(configured_config))
+
+    sent_id = update.effective_message.sent_message_ids[-1]
+    out_row = _out_row_id(configured_config)
+    assert _telegram_id_of_row(configured_config, out_row) == sent_id
+    assert _talk_for_telegram_message(configured_config, 111111, sent_id) == talk_id
+
+
+@pytest.mark.asyncio
+async def test_voice_message_records_the_sent_telegram_id_against_the_talk(
+    configured_config, monkeypatch
+):
+    """A voice reply also maps the sent Telegram message id to the talk."""
+    _, _, talk_id = _coach_setup(configured_config)
+    numbers = SpeechNumbers(90.0, 1, 2, 20.0)
+    monkeypatch.setattr(
+        handlers, "transcribe_voice", lambda config, ogg, wav: ("Opisuję obrazek.", numbers)
+    )
+    monkeypatch.setattr(handlers, "pronunciation_hint", lambda config, wav, language: None)
+
+    def fake_handle_dm(config, learner, chat_id, text, **kwargs):
+        return coaching.handle_dm(config, learner, chat_id, text, llm=FakeCoachLlm(), **kwargs)
+
+    monkeypatch.setattr(handlers, "handle_dm", fake_handle_dm)
+    update = make_voice_update(chat_id=111111, chat_type=PRIVATE)
+
+    await handlers.voice_message(update, make_context(configured_config, bot=FakeBot()))
+
+    sent_id = update.effective_message.sent_message_ids[-1]
+    out_row = _out_row_id(configured_config)
+    assert _telegram_id_of_row(configured_config, out_row) == sent_id
+    assert _talk_for_telegram_message(configured_config, 111111, sent_id) == talk_id

@@ -204,9 +204,9 @@ async def test_dalej_forwards_off_the_event_loop(
     _seed(configured_config)
     seen: list[int] = []
 
-    def fake_handle_dm(config: Any, learner: Any, chat_id: int, text: str) -> str:
+    def fake_handle_dm(config: Any, learner: Any, chat_id: int, text: str) -> Any:
         seen.append(threading.get_ident())
-        return ANSWER
+        return coaching.CoachAnswer(ANSWER, talk_id=1, message_row_id=None)
 
     monkeypatch.setattr(handlers, "handle_dm", fake_handle_dm)
     update = make_update("/dalej", chat_id=111111, chat_type=PRIVATE)
