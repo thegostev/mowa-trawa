@@ -72,9 +72,11 @@ synthetic writing samples (LAG-1199, agreement mode needs human scores);
 (`docs/superwhisper-mowa-mode.md`); `scripts/spike/correction_smoke.py` sends one Polish
 correction through each shortlisted model and records its latency (LAG-256).
 `prompts/` holds the coach persona and the mode prompts.
-Built learner commands: `/start`, `/status`, `/zglos`, and the hidden `/zart` easter egg
-(not in `/pomoc` or the Telegram command menu). Planned: `/dalej`, `/koniec`,
-`/pomoc`, ask on return (LAG-1195, LAG-1196).
+Built learner commands: `/start` (also `/start f` for free chat), `/status`, `/zglos`,
+and the hidden `/zart` easter egg (not in `/pomoc` or the Telegram command menu).
+Ask on return with two buttons is built (LAG-1436): a plain DM with no open talk and a
+previous material talk keeps the message in the `config` table (`db/pending.py`) until
+the learner taps a button. Planned: `/dalej`, `/koniec`, `/pomoc` (LAG-1195, LAG-1196).
 
 ## Style
 

@@ -55,11 +55,11 @@ open talk and no previous material talk opens or reopens the learner's free chat
 opens or reopens it directly. The coach answers with the persona and that talk's turns; the
 idle and reopen rules are the same as for any talk, and it records no streak day.
 
-**Ask on return** - (planned, LAG-1195) a plain DM with no open talk, when a previous
-material talk exists, gets two buttons: "Продовжити: <material>" (reopen the latest talk)
-and "Поговорити з тренером" (free chat). Her message is kept and answered in the chosen
-path once she taps. Today that DM gets the Work button nudge; with no previous material
-talk, the DM goes straight to free chat.
+**Ask on return** - a plain DM with no open talk, when a previous material talk exists,
+gets two buttons: "Продовжити: <material>" (reopen the latest talk) and "Поговорити з
+тренером" (free chat). Her message is kept in the `config` table and answered in the
+chosen path once she taps. With no previous material talk, the DM goes straight to free
+chat.
 
 **Mode** / **Training plugin** - same thing: "training plugin" is the product word, "mode"
 is the code word. A learning activity with its own script, config section and folder under
@@ -134,8 +134,8 @@ its own prompt and response schema. Logged in `llm_calls`.
 
 **Correction** - a fix to one Polish sentence, returned by the `correction` LLM job.
 
-**Learner command** - (built: `/zglos`, `/zart`; the others planned in LAG-1195, LAG-1196) a short
-Polish slash command, DM only, Latin letters only (Telegram
+**Learner command** - (built: `/zglos`, `/zart`; `/dalej`, `/koniec`, `/pomoc` planned in
+LAG-1195, LAG-1196) a short Polish slash command, DM only, Latin letters only (Telegram
 does not allow `ł`, `ś`): `/dalej` next item, `/zglos <reason>` report that the bot's Polish was wrong (any
 time, in a talk or not; goes to the flagged set), `/koniec`
 close the open talk now, `/pomoc` list the commands. `/zart` is a hidden easter egg - one
