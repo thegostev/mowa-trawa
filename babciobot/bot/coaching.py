@@ -22,7 +22,7 @@ from babciobot.coach.reply import reply as coach_reply
 from babciobot.coach.talk import is_idle
 from babciobot.config import Config, LearnerConfig
 from babciobot.db.learners import ensure_learner, get_learner
-from babciobot.db.messages import recent_turns, record_message
+from babciobot.db.messages import recent_turns, record_message, talk_id_for_message
 from babciobot.db.pending import save_pending_dm, take_pending_dm
 from babciobot.db.schema import connect
 from babciobot.llm import LLMClient, LlmClientError
@@ -183,6 +183,48 @@ def _record_finished_day(
         )
 
 
+def _reopen_replied_talk(
+    conn: sqlite3.Connection,
+    repo: MaterialsRepository,
+    *,
+    learner_id: int,
+    chat_id: int,
+    reply_to_message_id: int,
+    now_iso: str,
+) -> Talk | None:
+    """Reopen the talk behind a replied-to bot message of this chat, or return None.
+
+    The lookup is keyed on ``(chat_id, telegram_message_id)`` so a bot message from another
+    chat never resolves here. A message with no talk (handshake, pronunciation hint) or a
+    talk of another learner returns None and the caller falls back to its usual routing.
+    """
+    talk_id = talk_id_for_message(conn, chat_id, reply_to_message_id)
+    if talk_id is None:
+        return None
+    if not repo.reopen_talk(talk_id, learner_id=learner_id, now_iso=now_iso):
+        log.warning(
+            "reply to message_id=%s resolved to talk_id=%s of another learner; ignored",
+            reply_to_message_id,
+            talk_id,
+        )
+        return None
+    talk = repo.get_talk(talk_id)
+    if talk is None:
+        log.error(
+            "reply to message_id=%s resolved to missing talk_id=%s",
+            reply_to_message_id,
+            talk_id,
+        )
+        return None
+    log.info(
+        "talk_id=%s reopened by reply to message_id=%s chat_id=%s",
+        talk.id,
+        reply_to_message_id,
+        chat_id,
+    )
+    return talk
+
+
 def handle_dm(
     config: Config,
     learner: LearnerConfig,
@@ -191,13 +233,15 @@ def handle_dm(
     *,
     llm: LLMClient | None = None,
     voice: SpeechNumbers | None = None,
+    reply_to_message_id: int | None = None,
 ) -> CoachAnswer | AskOnReturn:
     """Answer one DM in the learner's open coaching talk and return the reply.
 
-    Order (ADR 0002): the open talk is found (or lazily closed when idle), the mode gets
-    the first chance to answer without a model, and otherwise the coach answers. Every
-    turn is written to ``messages``; the LLM client writes ``llm_calls`` itself. A DM with
-    no open talk but a previous material talk is kept as a pending DM and returns
+    Order (ADR 0002): a swipe-reply to a bot message of this chat reopens that message's
+    talk; otherwise the open talk is found (or lazily closed when idle). The mode gets the
+    first chance to answer without a model, and otherwise the coach answers. Every turn is
+    written to ``messages``; the LLM client writes ``llm_calls`` itself. A DM with no open
+    talk but a previous material talk is kept as a pending DM and returns
     :class:`AskOnReturn` instead of an answer (ADR 0003). A coach answer returns
     :class:`CoachAnswer` with the talk id and the stored out turn's row id, so the handler
     can record the sent Telegram id on it.
@@ -209,6 +253,8 @@ def handle_dm(
         text: The learner's message (the transcript, for a voice answer).
         llm: Inject an LLM client (tests); otherwise one is built and closed here.
         voice: Speech numbers when the message arrived as a voice note; None for text.
+        reply_to_message_id: Telegram id of the bot message this DM replies to, when the
+            swipe-reply names one of this bot's own messages; None for a plain DM.
     """
     now = datetime.now(tz=UTC)
     now_iso = now.isoformat()
@@ -221,17 +267,28 @@ def handle_dm(
             display_name=learner.display_name,
             now_iso=now_iso,
         )
-        talk = repo.open_talk_for(stored_learner.id)
-        if talk is not None and is_idle(
-            talk, now=now, idle_minutes=config.coach.talk_idle_minutes
-        ):
-            repo.close_talk(talk.id, now_iso=now_iso)
-            log.info(
-                "talk_id=%s closed lazily after %s idle minutes",
-                talk.id,
-                config.coach.talk_idle_minutes,
+        talk: Talk | None = None
+        if reply_to_message_id is not None:
+            talk = _reopen_replied_talk(
+                conn,
+                repo,
+                learner_id=stored_learner.id,
+                chat_id=chat_id,
+                reply_to_message_id=reply_to_message_id,
+                now_iso=now_iso,
             )
-            talk = None
+        if talk is None:
+            talk = repo.open_talk_for(stored_learner.id)
+            if talk is not None and is_idle(
+                talk, now=now, idle_minutes=config.coach.talk_idle_minutes
+            ):
+                repo.close_talk(talk.id, now_iso=now_iso)
+                log.info(
+                    "talk_id=%s closed lazily after %s idle minutes",
+                    talk.id,
+                    config.coach.talk_idle_minutes,
+                )
+                talk = None
         if talk is None:
             latest = repo.latest_material_talk(stored_learner.id)
             if latest is not None:
