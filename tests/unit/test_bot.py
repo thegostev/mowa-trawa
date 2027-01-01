@@ -33,7 +33,7 @@ from babciobot.coach.messages import (
 )
 from babciobot.db import SCHEMA_VERSION, connect, schema_version
 from babciobot.db.learners import ensure_learner
-from babciobot.db.messages import talk_id_for_message
+from babciobot.db.messages import record_message, talk_id_for_message
 from babciobot.db.pending import PENDING_DM_KEY_PREFIX
 from babciobot.delivery.markdown import markdown_to_html
 from babciobot.llm import LlmClientError
@@ -1414,3 +1414,99 @@ async def test_voice_message_records_the_sent_telegram_id_against_the_talk(
     out_row = _out_row_id(configured_config)
     assert _telegram_id_of_row(configured_config, out_row) == sent_id
     assert _talk_for_telegram_message(configured_config, 111111, sent_id) == talk_id
+
+# --- swipe-reply routing to the replied message's talk (LAG-1447) ----------------------
+
+
+def _store_bot_message(
+    config: Any,
+    *,
+    talk_id: int | None,
+    telegram_message_id: int,
+    chat_id: int = 111111,
+    text: str = "Odpowiedź trenera.",
+) -> None:
+    """Append one outgoing message row carrying Telegram's id, as the handler records it."""
+    conn = connect(config.storage.db_path)
+    try:
+        record_message(
+            conn, chat_id=chat_id, direction="out", text=text,
+            talk_id=talk_id, telegram_message_id=telegram_message_id,
+        )
+    finally:
+        conn.close()
+
+
+def _open_talk_on_second_material(config: Any) -> int:
+    """Open Ania's talk on a second flashcards material (closing the first) and return it."""
+    conn = connect(config.storage.db_path)
+    try:
+        repo = MaterialsRepository(conn)
+        row = ensure_learner(conn, slug="ania", display_name="Ania")
+        material = repo.create(
+            mode="flashcards", group_slug="ania-piotr",
+            content_json='{"text": "2. Я читаю книгу."}',
+            answer_key_json='{"text": "2. Я читаю книгу. → Czytam książkę."}',
+            now_iso="2026-12-10T10:00:00+00:00",
+        )
+        talk = repo.open_talk(
+            learner_id=row.id, material_id=material.id,
+            now_iso=datetime.now(tz=UTC).isoformat(),
+        )
+    finally:
+        conn.close()
+    return talk.id
+
+
+def test_handle_dm_swipe_reply_reopens_the_replied_messages_talk(configured_config):
+    """A swipe-reply to an older talked bot message moves back to that talk."""
+    learner, _, talk_a = _coach_setup(configured_config)
+    _store_bot_message(
+        configured_config, talk_id=talk_a, telegram_message_id=7001,
+        text="Wcześniejsza odpowiedź.",
+    )
+    talk_b = _open_talk_on_second_material(configured_config)
+    llm = FakeCoachLlm("Wracamy do pierwszej kartki.")
+
+    answer = handlers.handle_dm(
+        configured_config, learner, 111111, "Dlaczego tu jest biernik?",
+        llm=llm, reply_to_message_id=7001,
+    )
+
+    assert answer.talk_id == talk_a
+    assert _talk_row(configured_config, talk_a)["closed_at"] is None
+    assert _talk_row(configured_config, talk_b)["closed_at"] is not None
+    messages = llm.calls[0][1]
+    system = "\n".join(m["content"] for m in messages if m["role"] == "system")
+    assert "Idę do szkoły." in system and "Czytam książkę." not in system
+    assert "Wcześniejsza odpowiedź." in [m["content"] for m in messages]
+    rows = _message_rows(configured_config)
+    assert len(rows) == 3 and all(row["talk_id"] == talk_a for row in rows)
+
+
+def test_handle_dm_swipe_reply_lets_the_mode_answer_in_that_talk(configured_config, monkeypatch):
+    """The mode's on_reply sees the reopened talk and its material, not the open one."""
+    learner, material_a, talk_a = _coach_setup(configured_config)
+    _store_bot_message(configured_config, talk_id=talk_a, telegram_message_id=7001)
+    talk_b = _open_talk_on_second_material(configured_config)
+    seen: dict[str, int] = {}
+
+    class StubMode:
+        def on_reply(self, talk, material, text):
+            seen.update(talk=talk.id, material=material.id)
+            return "Наступна картка."
+
+        def coach_brief(self, material):
+            return ""
+
+    monkeypatch.setattr(coaching, "mode_for", lambda name: StubMode())
+    answer = handlers.handle_dm(
+        configured_config, learner, 111111, "/dalej",
+        llm=FakeCoachLlm(), reply_to_message_id=7001,
+    )
+
+    assert seen == {"talk": talk_a, "material": material_a}
+    assert answer.talk_id == talk_a
+    assert _talk_row(configured_config, talk_b)["closed_at"] is not None
+
+
