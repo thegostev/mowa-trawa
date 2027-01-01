@@ -1415,6 +1415,7 @@ async def test_voice_message_records_the_sent_telegram_id_against_the_talk(
     assert _telegram_id_of_row(configured_config, out_row) == sent_id
     assert _talk_for_telegram_message(configured_config, 111111, sent_id) == talk_id
 
+
 # --- swipe-reply routing to the replied message's talk (LAG-1447) ----------------------
 
 
@@ -1545,3 +1546,72 @@ def test_handle_dm_swipe_reply_to_another_chats_message_does_not_reopen(configur
     assert _talk_row(configured_config, talk_a)["closed_at"] is not None
 
 
+def _fake_handle_dm(config, learner, chat_id, text, **kwargs):
+    """Swap the real coach reply for a fake LLM inside handle_dm."""
+    return coaching.handle_dm(config, learner, chat_id, text, llm=FakeCoachLlm(), **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_coach_message_swipe_reply_answers_in_the_replied_talk(configured_config, monkeypatch):
+    """The text handler passes the replied-to bot message's id down to handle_dm."""
+    _, _, talk_a = _coach_setup(configured_config)
+    _store_bot_message(configured_config, talk_id=talk_a, telegram_message_id=7001)
+    talk_b = _open_talk_on_second_material(configured_config)
+    monkeypatch.setattr(handlers, "handle_dm", _fake_handle_dm)
+    update = make_update(
+        "Wracam do tego", chat_id=111111, chat_type=PRIVATE,
+        reply_to_bot=True, reply_to_message_id=7001,
+    )
+
+    await handlers.coach_message(update, make_context(configured_config))
+
+    rows = _message_rows(configured_config)
+    assert rows and all(row["talk_id"] == talk_a for row in rows)
+    assert _talk_row(configured_config, talk_a)["closed_at"] is None
+    assert _talk_row(configured_config, talk_b)["closed_at"] is not None
+    assert update.effective_message.replies == [FakeCoachLlm().answer]
+
+
+@pytest.mark.asyncio
+async def test_voice_message_swipe_reply_answers_in_the_replied_talk(configured_config, monkeypatch):
+    """The voice handler also routes a swipe-reply to the replied bot message's talk."""
+    _, _, talk_a = _coach_setup(configured_config)
+    _store_bot_message(configured_config, talk_id=talk_a, telegram_message_id=7001)
+    talk_b = _open_talk_on_second_material(configured_config)
+    numbers = SpeechNumbers(90.0, 1, 2, 20.0)
+    monkeypatch.setattr(
+        handlers, "transcribe_voice", lambda config, ogg, wav: ("Opisuję obrazek.", numbers)
+    )
+    monkeypatch.setattr(handlers, "pronunciation_hint", lambda config, wav, language: None)
+    monkeypatch.setattr(handlers, "handle_dm", _fake_handle_dm)
+    update = make_voice_update(
+        chat_id=111111, chat_type=PRIVATE, reply_to_bot=True, reply_to_message_id=7001
+    )
+
+    await handlers.voice_message(update, make_context(configured_config, bot=FakeBot()))
+
+    rows = _message_rows(configured_config)
+    assert rows and all(row["talk_id"] == talk_a for row in rows)
+    assert _talk_row(configured_config, talk_b)["closed_at"] is not None
+    assert update.effective_message.replies == [FakeCoachLlm().answer]
+
+
+@pytest.mark.asyncio
+async def test_group_swipe_reply_to_a_bot_message_keeps_the_echo(configured_config, monkeypatch):
+    """A group reply falls back to today's echo; it never touches a coaching talk."""
+    _, _, talk_a = _coach_setup(configured_config)
+    _store_bot_message(configured_config, talk_id=talk_a, telegram_message_id=7001)
+
+    def fail(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("a group reply must not enter the coaching loop")
+
+    monkeypatch.setattr(handlers, "handle_dm", fail)
+    update = make_update(
+        "a co z tym?", chat_id=-1001234567890, chat_type=SUPERGROUP,
+        reply_to_bot=True, reply_to_message_id=7001,
+    )
+
+    await handlers.coach_message(update, make_context(configured_config))
+
+    replies = update.effective_message.replies
+    assert replies and "Echo: a co z tym?" in replies[0]
