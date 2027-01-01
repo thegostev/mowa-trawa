@@ -73,10 +73,13 @@ synthetic writing samples (LAG-1199, agreement mode needs human scores);
 correction through each shortlisted model and records its latency (LAG-256).
 `prompts/` holds the coach persona and the mode prompts.
 Built learner commands: `/start` (also `/start f` for free chat), `/status`, `/zglos`,
-and the hidden `/zart` easter egg (not in `/pomoc` or the Telegram command menu).
+`/dalej`, `/koniec`, `/pomoc`, and the hidden `/zart` easter egg (formerly `/chuj`; not in
+`/pomoc` or the Telegram command menu). The four visible commands (`/dalej`, `/zglos`,
+`/koniec`, `/pomoc`) are registered as the Telegram command menu at startup
+(`bot/commands.py`); `/chuj` (`/zart`) stays hidden from it.
 Ask on return with two buttons is built (LAG-1436): a plain DM with no open talk and a
 previous material talk keeps the message in the `config` table (`db/pending.py`) until
-the learner taps a button. Planned: `/dalej`, `/koniec`, `/pomoc` (LAG-1195, LAG-1196).
+the learner taps a button.
 
 ## Style
 
