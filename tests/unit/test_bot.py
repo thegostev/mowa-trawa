@@ -1510,3 +1510,38 @@ def test_handle_dm_swipe_reply_lets_the_mode_answer_in_that_talk(configured_conf
     assert _talk_row(configured_config, talk_b)["closed_at"] is not None
 
 
+@pytest.mark.parametrize("with_row", [False, True])
+def test_handle_dm_swipe_reply_with_no_talk_falls_back_to_the_open_talk(configured_config, with_row):
+    """A reply to a handshake or hint message (no talk behind it) routes as today."""
+    learner, _, talk_a = _coach_setup(configured_config)
+    if with_row:
+        _store_bot_message(
+            configured_config, talk_id=None, telegram_message_id=7002,
+            text="Cześć! Chat id: 111111",
+        )
+
+    answer = handlers.handle_dm(
+        configured_config, learner, 111111, "Jeszcze pytanie",
+        llm=FakeCoachLlm(), reply_to_message_id=7002,
+    )
+
+    assert answer.talk_id == talk_a
+
+
+def test_handle_dm_swipe_reply_to_another_chats_message_does_not_reopen(configured_config):
+    """The same Telegram id in another chat is a different message and is ignored."""
+    learner, _, talk_a = _coach_setup(configured_config)
+    _store_bot_message(
+        configured_config, talk_id=talk_a, telegram_message_id=7010, chat_id=222222
+    )
+    talk_b = _open_talk_on_second_material(configured_config)
+
+    answer = handlers.handle_dm(
+        configured_config, learner, 111111, "Cześć",
+        llm=FakeCoachLlm(), reply_to_message_id=7010,
+    )
+
+    assert answer.talk_id == talk_b
+    assert _talk_row(configured_config, talk_a)["closed_at"] is not None
+
+
