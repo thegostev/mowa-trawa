@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 
+from babciobot.bot import commands
 from babciobot.bot import last_seen as last_seen_module
 from babciobot.bot.app import (
     LAST_SEEN_TASK_KEY,
@@ -195,6 +196,12 @@ async def test_build_application_starts_last_seen_in_post_init(
     else:
         monkeypatch.setenv("HEALTHCHECK_URL_BOT", healthcheck_url)
     init_database(tmp_config)
+
+    async def no_menu(bot) -> None:
+        """Skip the Telegram menu call: this test runs offline."""
+        return None
+
+    monkeypatch.setattr(commands, "register_menu", no_menu)
     app = build_application(
         tmp_config,
         "123456:fake-token-for-tests",
