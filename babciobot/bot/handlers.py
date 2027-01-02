@@ -239,17 +239,59 @@ def _gate(update: Update, config: Config) -> tuple[int, str] | None:
     return chat.id, str(chat.type)
 
 
-def _reply_to_bot(update: Update, bot_username: str) -> bool:
-    """Return True if the message replies to one of this bot's own messages."""
+def _replies_to_this_bot(update: Update, bot_username: str) -> Any:
+    """Return the replied-to message when it is one of this bot's own, else None."""
     message = update.effective_message
     replied: Any = getattr(message, "reply_to_message", None)
     if replied is None:
-        return False
+        return None
     sender = getattr(replied, "from_user", None)
     if sender is None:
-        return False
-    return bool(getattr(sender, "is_bot", False)) and (
+        return None
+    is_this_bot = bool(getattr(sender, "is_bot", False)) and (
         (getattr(sender, "username", "") or "").lower() == bot_username.lower()
+    )
+    return replied if is_this_bot else None
+
+
+def _reply_to_bot(update: Update, bot_username: str) -> bool:
+    """Return True if the message replies to one of this bot's own messages."""
+    return _replies_to_this_bot(update, bot_username) is not None
+
+
+def _replied_bot_message_id(update: Update, bot_username: str) -> int | None:
+    """Return Telegram's id of the bot message this one replies to, or None."""
+    replied = _replies_to_this_bot(update, bot_username)
+    if replied is None:
+        return None
+    message_id = getattr(replied, "message_id", None)
+    return int(message_id) if message_id is not None else None
+
+
+async def _handle_dm_off_loop(
+    config: Config,
+    learner: LearnerConfig,
+    chat_id: int,
+    text: str,
+    *,
+    voice: SpeechNumbers | None = None,
+    reply_to_message_id: int | None = None,
+) -> CoachAnswer | AskOnReturn:
+    """Run :func:`handle_dm` in a worker thread, passing optional arguments when set."""
+    if reply_to_message_id is None and voice is None:
+        return await asyncio.to_thread(handle_dm, config, learner, chat_id, text)
+    if reply_to_message_id is None:
+        return await asyncio.to_thread(
+            handle_dm, config, learner, chat_id, text, voice=voice
+        )
+    return await asyncio.to_thread(
+        handle_dm,
+        config,
+        learner,
+        chat_id,
+        text,
+        voice=voice,
+        reply_to_message_id=reply_to_message_id,
     )
 
 
@@ -443,7 +485,13 @@ async def coach_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         log.info("reply chat_id=%s type=%s chars=%d", chat_id, chat_type, len(text))
         await message.reply_text(echo)
         return
-    reply = await asyncio.to_thread(handle_dm, config, learner, chat_id, text)
+    reply = await _handle_dm_off_loop(
+        config,
+        learner,
+        chat_id,
+        text,
+        reply_to_message_id=_replied_bot_message_id(update, config.telegram.bot_username),
+    )
     log.info("reply chat_id=%s type=%s chars=%d", chat_id, chat_type, len(text))
     await _send_dm_reply(message, reply, config=config, learner=learner, chat_id=chat_id)
 
@@ -650,8 +698,15 @@ async def voice_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         hint_task = asyncio.create_task(
             asyncio.to_thread(pronunciation_hint, config, wav, language)
         )
-        reply = await asyncio.to_thread(
-            handle_dm, config, learner, chat_id, transcript, voice=numbers
+        reply = await _handle_dm_off_loop(
+            config,
+            learner,
+            chat_id,
+            transcript,
+            voice=numbers,
+            reply_to_message_id=_replied_bot_message_id(
+                update, config.telegram.bot_username
+            ),
         )
         await _send_dm_reply(
             message, reply, config=config, learner=learner, chat_id=chat_id
