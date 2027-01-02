@@ -134,13 +134,15 @@ its own prompt and response schema. Logged in `llm_calls`.
 
 **Correction** - a fix to one Polish sentence, returned by the `correction` LLM job.
 
-**Learner command** - (built: `/zglos`, `/zart`; `/dalej`, `/koniec`, `/pomoc` planned in
-LAG-1195, LAG-1196) a short Polish slash command, DM only, Latin letters only (Telegram
+**Learner command** - (built: `/zglos`, `/zart`, `/dalej`, `/koniec`, `/pomoc`) a short
+Polish slash command, DM only, Latin letters only (Telegram
 does not allow `ł`, `ś`): `/dalej` next item, `/zglos <reason>` report that the bot's Polish was wrong (any
 time, in a talk or not; goes to the flagged set), `/koniec`
-close the open talk now, `/pomoc` list the commands. `/zart` is a hidden easter egg - one
-modern Polish street-slang joke plus its Ukrainian translation; not in `/pomoc`, not in
-Telegram's `/` menu, its own LLM job.
+close the open talk now, `/pomoc` list the commands. `/zart` (formerly `/chuj`) is a hidden
+easter egg - one modern Polish street-slang joke plus its Ukrainian translation; not in
+`/pomoc`, not in Telegram's `/` menu, its own LLM job. The Telegram command menu is
+registered at startup with the four visible commands (`/dalej`, `/zglos`, `/koniec`,
+`/pomoc`); `/chuj` (`/zart`) stays hidden from it.
 
 **Talk idle time** - `[coach] talk_idle_minutes` in `config.toml`, minutes of silence after
 which a talk is closed (60 today). The close is lazy; see "Coaching talk".
